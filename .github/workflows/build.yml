@@ -20,11 +20,10 @@ jobs:
       - name: Setup MSVC via vcvarsall
         uses: ilammy/msvc-dev-cmd@v1
 
-      # Use Ninja generator (works with cl.exe from PATH after msvc-dev-cmd)
       - name: Configure CMake
         run: |
-          cmake -S . -B build -G "Ninja" ^
-            -DCMAKE_BUILD_TYPE=Release ^
+          cmake -S . -B build -G "Ninja" \
+            -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=cl
 
       - name: Build
