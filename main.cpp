@@ -8,7 +8,6 @@
 #include "Memory.h"
 #include "PlayerManager.h"
 #include "ESPRenderer.h"
-#include <vector>
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
@@ -35,7 +34,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_KEYDOWN:
             if (wParam == VK_INSERT) {
-                // Toggle ESP on/off
                 static bool espEnabled = true;
                 espEnabled = !espEnabled;
                 if (!espEnabled) g_players.clear();
@@ -52,20 +50,20 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 // ── Create the overlay window (transparent, click-through, topmost) ──
 bool CreateOverlay(HINSTANCE hInst) {
-    WNDCLASS wc = {};
+    WNDCLASSW wc = {};
     wc.lpfnWndProc   = WndProc;
     wc.hInstance     = hInst;
-    wc.lpszClassName = "CS2_ESP_Overlay";
-    wc.hCursor       = LoadCursor(nullptr, IDC_ARROW);
+    wc.lpszClassName = L"CS2_ESP_Overlay";
+    wc.hCursor       = LoadCursorW(nullptr, IDC_ARROW);
 
-    RegisterClass(&wc);
+    RegisterClassW(&wc);
 
     RECT screenRect = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
 
-    HWND hwnd = CreateWindowEx(
+    HWND hwnd = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST,   // layered + click-through + always on top
-        "CS2_ESP_Overlay",
-        "",
+        L"CS2_ESP_Overlay",
+        L"",
         WS_POPUP,
         0, 0, screenRect.right - screenRect.left, screenRect.bottom - screenRect.top,
         nullptr, nullptr, hInst, nullptr
@@ -73,11 +71,8 @@ bool CreateOverlay(HINSTANCE hInst) {
 
     if (!hwnd) return false;
 
-    // Make the overlay window fully transparent using color key.
-    // Black pixels become transparent -> game shows through.
-    // Our ESP boxes are drawn with colored borders + dark fill on top of that black bg,
-    // so only the box areas remain visible (the rest is see-through).
-    SetLayeredWindowAttributes(hwnd, RGB(0, 0, 0), LAYERED_COLORKEY, 1);
+    // Color key: black pixels become transparent (game shows through)
+    SetLayeredWindowAttributes(hwnd, RGB(0, 0, 0), LAYERED_COLORKEY | LAYERED_ALPHA, 1);
 
     ShowWindow(hwnd, SW_SHOW);
     return true;
@@ -97,22 +92,18 @@ DWORD WINAPI ESPThread(LPVOID lpParam) {
 
 // ── WinMain ───────────────────────────────────────────
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInst, LPSTR lpCmdLine, int nCmdShow) {
-    // --- Init memory reader & player manager ---
     if (!g_playerMgr.Init()) {
-        MessageBoxA(nullptr, "Could not find cs2.exe!\nMake sure CS2 is running.", "CS2 ESP", MB_ICONERROR);
+        MessageBoxW(nullptr, L"Could not find cs2.exe!\nMake sure CS2 is running.", L"CS2 ESP", MB_ICONERROR);
         return 1;
     }
 
-    // --- Register window class & create overlay ---
     CreateOverlay(hInstance);
-    HWND hwnd = FindWindow("CS2_ESP_Overlay", nullptr);
+    HWND hwnd = FindWindowW(L"CS2_ESP_Overlay", nullptr);
 
     g_esp.Init(hwnd);
 
-    // --- Spawn ESP update thread ---
     CreateThread(nullptr, 0, ESPThread, hwnd, 0, nullptr);
 
-    // --- Message loop (for window events) ---
     MSG msg;
     while (GetMessage(&msg, nullptr, 0, 0)) {
         TranslateMessage(&msg);
