@@ -1,4 +1,3 @@
-
 #pragma once
 #include <windows.h>
 #include <vector>
@@ -7,11 +6,17 @@
 #include "Memory.h"
 #include "ESPRenderer.h"
 
-// ──────────────────────────────────────────────────────
-// CS2 Source 2 bone / position structs
-// ──────────────────────────────────────────────────────
 struct Vector3D { float x, y, z; };
-struct Matrix3x4 { float m[12]; };   // row-major 3x4 (for view/projection)
+
+// 4x4 view matrix (row-major) read from client.dll + dwViewMatrix.
+// Row 3 = depth (w), rows 0/1 = projected x/y. WorldToScreen in PlayerManager.
+struct ViewMatrix {
+    float m[4][4];
+
+    // World → screen. Returns false if behind camera / off screen.
+    bool WorldToScreen(const Vector3D& pos, float screenW, float screenH,
+                       float& outX, float& outY, bool checkBounds = true) const;
+};
 
 class PlayerManager {
 public:
@@ -22,26 +27,29 @@ public:
 
 private:
     Memory      m_mem;
-    uint64_t    m_clientBase   = 0;          // client.dll base address
-    uint64_t    m_engineBase   = 0;          // engine2.dll base address
+    uint64_t    m_clientBase   = 0;
+    uint64_t    m_engineBase   = 0;
     DWORD       m_cs2Pid       = 0;
 
     // --- module helpers ---
-    bool FindModules();                       // EnumProcess modules -> client.dll, engine2.dll
+    bool FindModules();
     uint64_t GetModuleBase(const char* name);
 
-    // --- entity list ---
+    // --- entity list (CGameEntitySystem) ---
+    uint64_t GetEntityByIndex(int index);            // → CEntityInstance* (0 if empty)
+    std::string GetEntityClassName(uint64_t identity); // e.g. "C_CSPlayerPawn"
+
+    // --- per-entity reads ---
     struct EntityInfo {
-        uint64_t  base       = 0;             // entity address (C_BaseModelEntity*)
+        uint64_t  base       = 0;
         Vector3D  position   = {};
-        int       health     = 100;
+        int       health     = 0;
+        uint8_t   team       = 255;
         bool      isPlayer   = false;
-        bool      isAlive    = true;
-        uint8_t   team       = 255;           // 0=enemy, 1=ally, 255=unknown
-        Vector3D  headPos    = {};            // bone[0] position for head ESP
-        bool      hasHeadBone= false;
+        bool      isLocal    = false;
     };
 
-    std::vector<EntityInfo> m_entities;       // cached entity list
-    uint64_t FindEntityList();                // walk C_EntityList from clientstate / client.dll
+    bool ReadPlayerData(uint64_t entity, EntityInfo& info);
+
+    std::vector<EntityInfo> m_entities;
 };

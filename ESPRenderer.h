@@ -22,4 +22,9 @@ private:
     HDC  m_dc   = nullptr;
 
     void DrawBox(HDC dc, const PlayerESP& p);
+
+public:
+    // ── DEBUG: fixed test box to verify the render pipeline ──
+    // (overlay window + color key + GDI). Set to false once boxes work.
+    static constexpr bool DEBUG_TEST_BOX = true;
 };

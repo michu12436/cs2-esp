@@ -1,11 +1,41 @@
-
 #include "PlayerManager.h"
 #include <tlhelp32.h>
 #include <psapi.h>
 #include <cmath>
 #include <cstring>
+#include <cctype>
 #include <algorithm>
 #include "Offsets.h"
+#include "DebugLog.h"
+
+// Read a NUL-terminated string from game memory
+static std::string ReadGameString(Memory& mem, uint64_t addr, int maxLen) {
+    auto bytes = mem.ReadBytes(addr, maxLen);
+    return std::string(reinterpret_cast<const char*>(bytes.data()));
+}
+
+// ──────────────────────────────────────────────────────
+// WorldToScreen — view matrix, row-major 4x4 (botikes/IMXNOOBX layout)
+// Row 3 holds depth (w); rows 0/1 hold projected x/y.
+// ──────────────────────────────────────────────────────
+bool ViewMatrix::WorldToScreen(const Vector3D& pos, float screenW, float screenH,
+                               float& outX, float& outY, bool checkBounds) const {
+    float sightX = screenW * 0.5f;
+    float sightY = screenH * 0.5f;
+
+    // Depth from row 3
+    float view = m[3][0] * pos.x + m[3][1] * pos.y + m[3][2] * pos.z + m[3][3];
+    if (view <= 0.01f) return false;   // behind camera
+
+    outX = sightX + (m[0][0] * pos.x + m[0][1] * pos.y + m[0][2] * pos.z + m[0][3]) / view * sightX;
+    outY = sightY - (m[1][0] * pos.x + m[1][1] * pos.y + m[1][2] * pos.z + m[1][3]) / view * sightY;
+
+    if (checkBounds) {
+        if (outX < 0 || outX > screenW || outY < 0 || outY > screenH)
+            return false;
+    }
+    return true;
+}
 
 // ──────────────────────────────────────────────────────
 // Module helpers
@@ -26,13 +56,13 @@ uint64_t PlayerManager::GetModuleBase(const char* name) {
 }
 
 bool PlayerManager::FindModules() {
-    m_clientBase = GetModuleBase("client.dll");     // CS2 still uses client.dll
-    m_engineBase = GetModuleBase("engine2.dll");    // renamed from engine.so in CS2
+    m_clientBase = GetModuleBase("client.dll");
+    m_engineBase = GetModuleBase("engine2.dll");
     return m_clientBase != 0;
 }
 
 // ──────────────────────────────────────────────────────
-// Find cs2.exe process by scanning all processes
+// Find cs2.exe process
 // ──────────────────────────────────────────────────────
 bool PlayerManager::Init() {
     DWORD pids[1024];
@@ -45,7 +75,7 @@ bool PlayerManager::Init() {
         if (!hProc) continue;
 
         char name[MAX_PATH];
-        GetModuleBaseNameA(hProc, nullptr, name, MAX_PATH);   // main module name of the process
+        GetModuleBaseNameA(hProc, nullptr, name, MAX_PATH);
 
         if (_stricmp(name, "cs2.exe") == 0) {
             m_cs2Pid = pids[i];
@@ -53,9 +83,6 @@ bool PlayerManager::Init() {
             CloseHandle(hProc);
 
             if (FindModules()) return true;
-
-            // Modules not found yet — detach and keep trying next frame? 
-            // For now we just re-try on the next Init() call.
         } else {
             CloseHandle(hProc);
         }
@@ -64,108 +91,171 @@ bool PlayerManager::Init() {
 }
 
 // ──────────────────────────────────────────────────────
-// Entity list walking (CS2 / Source 2 approach)
-// In CS2, entity handles live in ClientState accessible via vfunc.
-// We use a pragmatic offset-based approach that works across patches.
+// Entity list — CGameEntitySystem (verified vs build 14197)
+//
+//   entitySys = *(clientBase + dwEntityList)
+//   chunk     = *(entitySys + 0x10 + 8 * (index >> 9))
+//   identity  = chunk + 0x70 * (index & 0x1FF)
+//   entity    = *(identity + 0x00)
 // ──────────────────────────────────────────────────────
-uint64_t PlayerManager::FindEntityList() {
-    if (!m_clientBase) return 0;
+uint64_t PlayerManager::GetEntityByIndex(int index) {
+    uint64_t entitySys = m_mem.ReadU64(m_clientBase + Offsets::DW_ENTITY_LIST);
+    if (!entitySys) return 0;
 
-    // Known pointer chain (update per CS2 patch):
-    //   client.dll + offset -> C_ClientState* 
-    //   ClientState vtable[GetEntityList] -> entity handle array base
-    // We use a simplified approach: the entity list is at a known offset from clientBase.
-    uint64_t entityListOffset = 0x5910;   // approximate — update per patch!
+    uint64_t chunk = m_mem.ReadU64(entitySys + Offsets::ENT_CHUNK_TABLE +
+                                   Offsets::ENT_CHUNK_STRIDE * (uint64_t)(index >> Offsets::ENT_CHUNK_SHIFT));
+    if (!chunk) return 0;
 
-    return m_clientBase + entityListOffset;
+    uint64_t identity = chunk + Offsets::ENT_ENTRY_STRIDE * (uint64_t)(index & Offsets::ENT_INDEX_MASK);
+
+    return m_mem.ReadU64(identity + Offsets::IDT_ENTITY);
+}
+
+std::string PlayerManager::GetEntityClassName(uint64_t identity) {
+    if (!identity) return "";
+    uint64_t klass = m_mem.ReadU64(identity + Offsets::IDT_CLASS);
+    if (!klass) return "";
+    uint64_t info = m_mem.ReadU64(klass + Offsets::CLASS_SCHEMA_INFO);
+    if (!info) return "";
+    uint64_t namePtr = m_mem.ReadU64(info + Offsets::SCHEMA_INFO_NAME);
+    if (!namePtr) return "";
+    return ReadGameString(m_mem, namePtr, 64);
 }
 
 // ──────────────────────────────────────────────────────
-// Main ESP update: iterate entities, read positions/health/team, project to screen
+// Read player data from a CEntityInstance (must be a pawn)
+// ──────────────────────────────────────────────────────
+bool PlayerManager::ReadPlayerData(uint64_t entity, EntityInfo& info) {
+    info.base   = entity;
+    info.health = m_mem.ReadInt(entity + Offsets::ENT_HEALTH);
+    info.team   = (uint8_t)m_mem.ReadU32(entity + Offsets::ENT_TEAMNUM) & 0xFF;
+
+    // Origin: scene node absolute origin (feet), fallback to m_vOldOrigin
+    uint64_t sceneNode = m_mem.ReadU64(entity + Offsets::ENT_SCENENODE);
+    if (sceneNode) {
+        info.position.x = m_mem.ReadFloat(sceneNode + Offsets::SCN_ABS_ORIGIN);
+        info.position.y = m_mem.ReadFloat(sceneNode + Offsets::SCN_ABS_ORIGIN + 4);
+        info.position.z = m_mem.ReadFloat(sceneNode + Offsets::SCN_ABS_ORIGIN + 8);
+    }
+    if ((!info.position.x && !info.position.y && !info.position.z) ||
+        std::isnan(info.position.x) || std::isnan(info.position.y) || std::isnan(info.position.z)) {
+        info.position.x = m_mem.ReadFloat(entity + Offsets::PAWN_OLD_ORIGIN);
+        info.position.y = m_mem.ReadFloat(entity + Offsets::PAWN_OLD_ORIGIN + 4);
+        info.position.z = m_mem.ReadFloat(entity + Offsets::PAWN_OLD_ORIGIN + 8);
+    }
+    if (std::isnan(info.position.x) || std::isnan(info.position.y) || std::isnan(info.position.z))
+        return false;
+
+    return true;
+}
+
+// ──────────────────────────────────────────────────────
+// Main ESP update
 // ──────────────────────────────────────────────────────
 void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
+    out.clear();
     if (!m_mem.IsAttached() || !m_clientBase) return;
 
     m_entities.clear();
 
-    uint64_t entListPtr = FindEntityList();
-    if (!entListPtr) return;
+    // Throttled debug log — at most one report every 3 s
+    static ULONGLONG s_lastLog = 0;
+    bool doLog = (GetTickCount64() - s_lastLog) > 3000;
+    if (doLog) s_lastLog = GetTickCount64();
 
-    const int MAX_ENTITIES = 130;   // CS2 max entities per level (players + props)
+    // ── View matrix ──
+    ViewMatrix vm = {};
+    {
+        auto bytes = m_mem.ReadBytes(m_clientBase + Offsets::DW_VIEW_MATRIX, 64);
+        memcpy(vm.m, bytes.data(), 64);
+    }
 
-    for (int i = 0; i < MAX_ENTITIES; ++i) {
-        uint64_t entPtr = m_mem.ReadU64(entListPtr + i * sizeof(uint64_t));
-        if (!entPtr || entPtr == 0xFFFFFFFFFFFFFFFF) continue;
+    // ── Local player pawn (for team comparison + self-skip) ──
+    uint64_t localPawn = m_mem.ReadU64(m_clientBase + Offsets::DW_LOCAL_PLAYER_PAWN);
+    uint8_t  localTeam = 255;
+    if (localPawn) {
+        EntityInfo li;
+        if (ReadPlayerData(localPawn, li)) localTeam = li.team;
+    }
+
+    // ── Walk entity list ──
+    const int MAX_INDEX = 64;   // CS2 max entities ~64 (players + props)
+    int found = 0, players = 0;
+
+    uint64_t entitySys = m_mem.ReadU64(m_clientBase + Offsets::DW_ENTITY_LIST);
+
+    for (int i = 0; i < MAX_INDEX && entitySys; ++i) {
+
+        uint64_t chunk = m_mem.ReadU64(entitySys + Offsets::ENT_CHUNK_TABLE +
+                                       Offsets::ENT_CHUNK_STRIDE * (uint64_t)(i >> Offsets::ENT_CHUNK_SHIFT));
+        if (!chunk) continue;
+
+        uint64_t identity = chunk + Offsets::ENT_ENTRY_STRIDE * (uint64_t)(i & Offsets::ENT_INDEX_MASK);
+        uint64_t entity = m_mem.ReadU64(identity + Offsets::IDT_ENTITY);
+        if (!entity) continue;
+
+        found++;
+        if (doLog && found <= 10) {
+            std::string cls = GetEntityClassName(identity);
+            DebugLog("  idx %d: entity=0x%llX class=%s", i, entity, cls.c_str());
+        }
+
+        // Class-name check: only C_CSPlayerPawn (bots + real players)
+        std::string cls = GetEntityClassName(identity);
+        if (cls.find("PlayerPawn") == std::string::npos) continue;
 
         EntityInfo info;
-        info.base       = entPtr;
-        info.health     = m_mem.ReadInt(entPtr + Offsets::ENTITY_HEALTH);
-        info.position.x = m_mem.ReadFloat(entPtr + Offsets::ENTITY_X);
-        info.position.y = m_mem.ReadFloat(entPtr + Offsets::ENTITY_Y);
-        info.position.z = m_mem.ReadFloat(entPtr + Offsets::ENTITY_Z);
+        if (!ReadPlayerData(entity, info)) continue;
 
-        // Skip invalid positions (NaN or zero)
-        if (!info.position.x && !info.position.y && !info.position.z) continue;
-        float px = info.position.x, py = info.position.y, pz = info.position.z;
-        if (std::isnan(px) || std::isnan(py) || std::isnan(pz)) continue;
-
-        // Determine team: compare with local player's team
-        // For now we mark all as enemy (team 0). Proper check requires reading
-        // the local player entity and comparing m_IEntityNetworkabilitySet->GetTeam().
-        info.team = 0;   // TODO: resolve ally vs enemy
-
-        // Check if this is a player (not just a prop) by checking entity type flags
-        uint32_t entityType = m_mem.ReadU32(entPtr + Offsets::ENTITY_TYPE_FLAGS);   // approximate offset for entityType
-        info.isPlayer = (entityType & 0x40) != 0 || entityType == 0x4E;
-
-        if (!info.isPlayer && info.health <= 0) continue;
-
+        info.isPlayer = true;
+        info.isLocal  = (entity == localPawn);
+        players++;
         m_entities.push_back(info);
     }
 
-    // ---- Step 2: Project world positions to screen space ----
-    // We need the view matrix (camera). In CS2 this comes from ClientState.
-    // For a working ESP we compute FOV-based projection using known values.
+    if (doLog) {
+        DebugLog("Scan: client=0x%llX localPawn=0x%llX localTeam=%d found=%d pawns=%d",
+                 m_clientBase, localPawn, localTeam, found, players);
+    }
 
-    Vector3D viewOrigin = {};   // TODO: read from local player entity or ClientState
-    const float SCREEN_W = static_cast<float>(GetSystemMetrics(SM_CXSCREEN));
-    const float SCREEN_H = static_cast<float>(GetSystemMetrics(SM_CYSCREEN));
-    const float HFOV     = 1.0472f;   // ~90° horizontal FOV (CS2 default)
-    const float VFOV     = 0.8203f;   // vertical FOV derived from aspect ratio
+    // ── Project to screen ──
+    const float SCREEN_W = (float)GetSystemMetrics(SM_CXSCREEN);
+    const float SCREEN_H = (float)GetSystemMetrics(SM_CYSCREEN);
 
     for (const auto& ent : m_entities) {
         if (!ent.isPlayer) continue;
+        if (ent.isLocal) continue;                       // skip own pawn
+        if (ent.health <= 0 || ent.health > 100) continue;  // dead / invalid
 
-        Vector3D diff = {
-            ent.position.x - viewOrigin.x,
-            ent.position.y - viewOrigin.y,
-            ent.position.z - viewOrigin.z
-        };
+        // Feet + head (player ~72 units tall; head a bit lower for box fit)
+        Vector3D feet = ent.position;
+        Vector3D head = { feet.x, feet.y, feet.z + 72.f };
 
-        // Distance check (skip entities too far or behind camera)
-        float dist = std::sqrt(diff.x * diff.x + diff.y * diff.y + diff.z * diff.z);
-        if (dist < 10.f || dist > 5000.f) continue;   // min/max ESP range
+        float fx, fy, hx, hy;
+        bool okFeet = vm.WorldToScreen(feet, SCREEN_W, SCREEN_H, fx, fy, false);
+        bool okHead = vm.WorldToScreen(head, SCREEN_W, SCREEN_H, hx, hy, false);
+        if (!okFeet && !okHead) continue;
 
-        // Simple perspective projection (FOV-based, no view matrix needed for axis-aligned)
-        float screenX = SCREEN_W / 2.f + (diff.x / diff.y) * (SCREEN_W / HFOV);
-        float screenY = SCREEN_H / 2.f - (diff.z / dist)   * (SCREEN_H / VFOV);
+        float boxTop    = okHead ? hy : fy - 200.f;
+        float boxBottom = okFeet ? fy : boxTop + 200.f;
+        float boxH      = boxBottom - boxTop;
+        if (boxH < 10.f) continue;
 
-        // Box size proportional to distance (~180cm player height scaled by perspective)
-        float boxH = (SCREEN_H * 180.f) / dist;
-        float boxW = boxH * 0.4f;   // aspect ratio of a player model
+        float boxW = boxH / 2.4f;   // player aspect ratio
 
         PlayerESP esp;
-        esp.boxX    = screenX - boxW / 2.f;
-        esp.boxY    = screenY - boxH;       // top-left corner (z is up in Source)
+        esp.boxX    = fx - boxW / 2.f;   // center on feet x
+        esp.boxY    = boxTop;
         esp.boxW    = boxW;
         esp.boxH    = boxH;
-        int hp = ent.health;
-        if (hp < 0) hp = 0;
-        if (hp > 100) hp = 100;
-        esp.health   = hp;
-        esp.team     = ent.team;
-        esp.visible  = true;                 // TODO: PVS visibility check
+        esp.health  = ent.health;
+        esp.team    = (ent.team == localTeam) ? 1 : 0;   // 1 = ally (blue), 0 = enemy (red)
+        esp.visible = true;
 
         out.push_back(esp);
+    }
+
+    if (doLog) {
+        DebugLog("Projection: out=%zu", out.size());
     }
 }

@@ -85,6 +85,21 @@ void ESPRenderer::Render(const std::vector<PlayerESP>& players) {
     RECT fullRect = { 0, 0, W, H };
     FillRect(memDC, &fullRect, (HBRUSH)GetStockObject(BLACK_BRUSH));
 
+    // DEBUG: fixed test box — if you can see THIS box over CS2,
+    // the overlay pipeline (layered window, color key, WM_PAINT) works
+    // and the problem is purely in the data (entity list / projection).
+    if (DEBUG_TEST_BOX) {
+        PlayerESP test;
+        test.boxX   = 200.f;
+        test.boxY   = 150.f;
+        test.boxW   = 120.f;
+        test.boxH   = 260.f;
+        test.health = 77;
+        test.team   = 0;
+        test.visible = true;
+        DrawBox(memDC, test);
+    }
+
     for (const auto& p : players) {
         if (!p.visible) continue;
         DrawBox(memDC, p);

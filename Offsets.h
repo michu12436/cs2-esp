@@ -1,88 +1,58 @@
-
 #pragma once
 #include <cstdint>
-#include <vector>
 
-// ──────────────────────────────────────────────────────────────
-// CS2 Offset Database  (update after every major game update!)
-// Flat namespace — access as Offsets::X, Offsets::HEALTH etc.
-// ──────────────────────────────────────────────────────────────
+// ──────────────────────────────────────────────────────────────────────
+// CS2 Offset Database
+//
+// Module offsets : a2x/cs2-dumper (main branch, dumped 2026-12-08)
+// Entity list    : cesiumoq/cs2-dumper chains.json — VERIFIED against
+//                  build 14197 via GetEntityByIndex signature
+// Schema fields  : a2x/cs2-dumper client_dll.cs (dumped 2026-12-08)
+//
+// ⚠ Module offsets change with EVERY CS2 patch.
+//   Schema fields change only on major updates.
+//   Re-dump both after a patch!
+// ──────────────────────────────────────────────────────────────────────
 
 namespace Offsets {
 
-    // --- DLL module names ---
-    constexpr const char* CLIENT_DLL_NAME = "client.dll";
-    constexpr const char* ENGINE_DLL_NAME = "engine2.dll";
+    // ── client.dll globals (pointer slots — read pointer at clientBase + rva) ──
+    constexpr uint64_t DW_ENTITY_LIST         = 0x27145B0;  // → CGameEntitySystem*
+    constexpr uint64_t DW_LOCAL_PLAYER_PAWN   = 0x255EAB8;  // → C_CSPlayerPawn*
+    constexpr uint64_t DW_LOCAL_PLAYER_CTRLR  = 0x2536300;  // → CBasePlayerController*
+    constexpr uint64_t DW_VIEW_MATRIX         = 0x25643D0;  // 4x4 float matrix (64 bytes)
+    constexpr uint64_t DW_VIEW_ANGLES         = 0x2574BE8;  // Vector3 (pitch, yaw, roll)
 
-    // --- Entity position (relative to entity base pointer) ---
-    constexpr int32_t ENTITY_X          = 0x6CA0;   // float — world x
-    constexpr int32_t ENTITY_Y          = 0x6C9C;   // float — world y  
-    constexpr int32_t ENTITY_Z          = 0x6CA4;   // float — world z (up)
+    // ── CGameEntitySystem layout (verified, build 14197) ──
+    constexpr uint64_t ENT_CHUNK_TABLE        = 0x10;       // → chunk table (8-byte ptrs)
+    constexpr int      ENT_CHUNK_SHIFT        = 9;          // chunk = index >> 9  (512/chunk)
+    constexpr uint64_t ENT_CHUNK_STRIDE       = 8;          // sizeof(chunk ptr)
+    constexpr uint64_t ENT_ENTRY_STRIDE       = 0x70;       // sizeof(CEntityIdentity)
+    constexpr uint64_t ENT_INDEX_MASK         = 0x1FF;      // index & 0x1FF within chunk
 
-    // --- Entity health ---
-    constexpr int32_t ENTITY_HEALTH     = 0xFAC;     // float/int32
+    // ── CEntityIdentity ──
+    constexpr uint64_t IDT_ENTITY             = 0x00;       // CEntityInstance* (entity base)
+    constexpr uint64_t IDT_CLASS              = 0x08;       // CEntityClass*
+    constexpr uint64_t IDT_DESIGNER_NAME      = 0x20;       // char* designer name
 
-    // --- Entity type flags ---
-    constexpr int32_t ENTITY_TYPE_FLAGS = 0x1C;      // uint32 bitmask
+    // ── CEntityClass → schema class name ──
+    constexpr uint64_t CLASS_SCHEMA_INFO      = 0x58;       // CSchemaClassInfo*
+    constexpr uint64_t SCHEMA_INFO_NAME       = 0x08;       // const char*
 
-    // --- Entity team ---
-    constexpr int32_t ENTITY_TEAM       = 0xF44;     // uint8 (approximate)
+    // ── C_BaseEntity ──
+    constexpr uint64_t ENT_SCENENODE          = 0x330;      // CGameSceneNode*
+    constexpr uint64_t ENT_HEALTH             = 0x34C;      // int32
+    constexpr uint64_t ENT_LIFESTATE          = 0x354;      // uint8 (0 = alive)
+    constexpr uint64_t ENT_TEAMNUM            = 0x3E7;      // uint8 (2 = T, 3 = CT)
 
-    // --- Entity name index ---
-    constexpr int32_t ENTITY_NAME_IDX   = 0x1D4C;    // int32 reference into CNameReferenceTable
+    // ── CGameSceneNode ──
+    constexpr uint64_t SCN_ABS_ORIGIN         = 0xC8;       // VectorWS — feet position
 
-    // --- Bone array ---
-    constexpr int32_t BONE_ARRAY        = 0x286C;    // Vector3D* in world space (approximate)
+    // ── C_BasePlayerPawn ──
+    constexpr uint64_t PAWN_OLD_ORIGIN        = 0x14A4;     // Vector — fallback origin
 
-    // --- View / Camera ---
-    constexpr int32_t VIEW_MATRIX       = 0x4F8C;
-
-    // --- Entity List pointer chain ---
-    constexpr int32_t ENTITY_LIST_BASE  = 0x5910;   // CEntityIdentity* array base
-    constexpr int32_t OWNER_ARRAY       = 0x58F8;   // CEntityHandle* owner array
+    // ── CBasePlayerController ──
+    constexpr uint64_t CTRLR_HPAWN            = 0x6BC;      // CHandle<C_BasePlayerPawn> (u32)
+    constexpr uint64_t CTRLR_IS_LOCAL         = 0x790;      // bool
 
 } // namespace Offsets
-
-// ──────────────────────────────────────────────────────────────
-// Bone count for CS2 (71 bones in the skeleton)
-// ──────────────────────────────────────────────────────────────
-constexpr int BONE_COUNT = 71;
-constexpr int HEAD_BONE_INDEX = 0;
-
-// ──────────────────────────────────────────────────────────────
-// Signature-based offset finder
-// ──────────────────────────────────────────────────────────────
-namespace Signatures {
-    constexpr const char* LOCAL_PLAYER_SIG =
-        "48 8B 01 48 8B 01 FF 90 ?? ?? ?? ?? 48 8B 03";
-
-    constexpr const char* VIEW_MATRIX_SIG =
-        "F3 0F 11 19 F3 0F 11 5E ?? F3 0F 10 ?? ?? ?? ?? ?? 4C 8D";
-
-    constexpr const char* ENTITY_LIST_SIG =
-        "48 8B 81 ?? ?? ?? ?? 48 85 C0 74 ?? 48 8B D8";
-
-    // Helper: simple pattern match (mask '?' means wildcard byte)
-    static bool PatternMatch(const uint8_t* data, const char* pattern, size_t dataLen) {
-        size_t patLen = strlen(pattern);
-        for (size_t i = 0; i + patLen <= dataLen; ++i) {
-            bool found = true;
-            for (size_t j = 0; j < patLen && found; ++j) {
-                if (pattern[j] == '?' || pattern[j] == ' ') continue;
-                uint8_t expected = static_cast<uint8_t>(strtol(pattern + j, nullptr, 16));
-                if (data[i + j] != expected) found = false;
-            }
-            if (found) return true;
-        }
-        return false;
-    }
-}
-
-// ──────────────────────────────────────────────────────────────
-// Utility: read a C string from game memory
-// ──────────────────────────────────────────────────────────────
-#include <string>
-inline std::string ReadGameString(Memory& mem, uint64_t addr, int maxLen = 128) {
-    auto bytes = mem.ReadBytes(addr, maxLen);
-    return reinterpret_cast<const char*>(bytes.data());
-}

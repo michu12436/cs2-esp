@@ -1,0 +1,48 @@
+name: Build CS2 ESP (simple MSVC)
+
+on: [push, workflow_dispatch]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC via vcvarsall
+        uses: CraigPage/setup-msvc@v1
+        # Alternative: just use the pre-installed cl.exe on windows-latest runner
+        # Windows runners have MSVC pre-installed!
+
+      - name: Compile with MSVC (cl.exe)
+        run: |
+          cd ${{ github.workspace }}
+          
+          # Find vcvarsall.bat — it's pre-installed on GitHub windows runners
+          VCVARS="C:/Program Files/Microsoft Visual Studio/2022/*/VC/Auxiliary/Build/vcvarsall.bat"
+          
+          # Use the one that exists
+          for vcdir in C:/Progra*/Microsoft\ Visual\ Studio/2022/*/VC/Auxiliary/Build; do
+            if [ -f "$vcdir/vcvarsall.bat" ]; then
+              VCVARS="$vcdir/vcvarsall.bat"
+              break
+            fi
+          done
+          
+          # Call vcvars to set up environment, then compile
+          cmd //c "$(echo $VCVARS | sed 's|/|\\\\|g') x64 && \
+            cl.exe /EHsc /O2 /W3 /DUNICODE /D_UNICODE \
+              main.cpp Memory.cpp PlayerManager.cpp ESPRenderer.cpp \
+              /link user32.lib gdi32.lib psapi.lib \
+              /OUT:cs2_esp.exe /SUBSYSTEM:WINDOWS"
+
+      - name: Upload artifact  
+        uses: actions/upload-artifact@v4
+        with:
+          name: cs2-esp-windows-x64-simple
+          path: cs2_esp.exe

@@ -1,30 +1,38 @@
-
 // ──────────────────────────────────────────────────────
 // CS2 Wallhack ESP — main entry point
 // External cheat: reads game memory + draws overlay on top
 // ──────────────────────────────────────────────────────
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <atomic>
+#include <vector>
 #include "Memory.h"
 #include "PlayerManager.h"
 #include "ESPRenderer.h"
+#include "DebugLog.h"
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 
 // Globals
-static PlayerManager  g_playerMgr;
-static ESPRenderer    g_esp;
+static PlayerManager          g_playerMgr;
+static ESPRenderer            g_esp;
 static std::vector<PlayerESP> g_players;
-static bool           g_running = true;
+static std::atomic<bool>      g_espEnabled{ true };
+static CRITICAL_SECTION       g_espCS;
+static bool                   g_running = true;
+
+#define HOTKEY_TOGGLE_ID 1
 
 // ── Window procedure (overlay) ────────────────────────
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_PAINT: {
             PAINTSTRUCT ps;
-            HDC hdc = BeginPaint(hwnd, &ps);
+            BeginPaint(hwnd, &ps);
+            EnterCriticalSection(&g_espCS);
             g_esp.Render(g_players);
+            LeaveCriticalSection(&g_espCS);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -32,11 +40,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_ERASEBKGND:
             return 1;   // prevent flicker — we paint in WM_PAINT
 
-        case WM_KEYDOWN:
-            if (wParam == VK_INSERT) {
-                static bool espEnabled = true;
-                espEnabled = !espEnabled;
-                if (!espEnabled) g_players.clear();
+        case WM_HOTKEY:
+            // Global hotkey fires even while CS2 has focus
+            if (wParam == HOTKEY_TOGGLE_ID) {
+                bool nowEnabled = !g_espEnabled.load();
+                g_espEnabled.store(nowEnabled);
+                if (!nowEnabled) {
+                    EnterCriticalSection(&g_espCS);
+                    g_players.clear();
+                    LeaveCriticalSection(&g_espCS);
+                }
+                DebugLog("Toggle ESP -> %s", nowEnabled ? "ON" : "OFF");
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             break;
@@ -49,33 +63,43 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }
 
 // ── Create the overlay window (transparent, click-through, topmost) ──
-bool CreateOverlay(HINSTANCE hInst) {
+HWND CreateOverlay(HINSTANCE hInst) {
     WNDCLASSW wc = {};
     wc.lpfnWndProc   = WndProc;
     wc.hInstance     = hInst;
     wc.lpszClassName = L"CS2_ESP_Overlay";
     wc.hCursor       = LoadCursorW(nullptr, IDC_ARROW);
-
-    RegisterClassW(&wc);
+    RegisterClassW(&wc);   // fails harmlessly on 2nd launch (already registered)
 
     RECT screenRect = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
 
     HWND hwnd = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST,   // layered + click-through + always on top
         L"CS2_ESP_Overlay",
-        L"",
+        L"CS2 ESP Overlay",
         WS_POPUP,
         0, 0, screenRect.right - screenRect.left, screenRect.bottom - screenRect.top,
         nullptr, nullptr, hInst, nullptr
     );
 
-    if (!hwnd) return false;
+    if (!hwnd) {
+        DebugLog("CreateWindowEx FAILED (err=%lu)", GetLastError());
+        return nullptr;
+    }
 
     // Color key: black pixels become transparent (game shows through)
     SetLayeredWindowAttributes(hwnd, RGB(0, 0, 0), 255, LWA_COLORKEY);
 
+    // Global hotkey — WM_KEYDOWN would only arrive if THIS window had focus,
+    // which never happens while CS2 is focused.
+    if (!RegisterHotKey(hwnd, HOTKEY_TOGGLE_ID, 0, VK_INSERT)) {
+        DebugLog("RegisterHotKey(INSERT) FAILED (err=%lu)", GetLastError());
+    } else {
+        DebugLog("RegisterHotKey(INSERT) OK");
+    }
+
     ShowWindow(hwnd, SW_SHOW);
-    return true;
+    return hwnd;
 }
 
 // ── ESP update thread (runs at ~120 FPS) ──────────────
@@ -83,7 +107,16 @@ DWORD WINAPI ESPThread(LPVOID lpParam) {
     HWND hwnd = static_cast<HWND>(lpParam);
 
     while (g_running) {
-        g_playerMgr.UpdateESP(g_players);
+        if (g_espEnabled.load()) {
+            // Build a fresh list, then swap it in under the lock
+            // (WM_PAINT must never read a half-written vector)
+            std::vector<PlayerESP> fresh;
+            g_playerMgr.UpdateESP(fresh);
+
+            EnterCriticalSection(&g_espCS);
+            g_players.swap(fresh);
+            LeaveCriticalSection(&g_espCS);
+        }
         InvalidateRect(hwnd, nullptr, FALSE);   // trigger WM_PAINT -> Render()
         Sleep(8);                                // ~120 FPS refresh rate
     }
@@ -92,16 +125,24 @@ DWORD WINAPI ESPThread(LPVOID lpParam) {
 
 // ── WinMain ───────────────────────────────────────────
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInst, LPSTR lpCmdLine, int nCmdShow) {
+    InitializeCriticalSection(&g_espCS);
+    DebugLog("=== CS2 ESP started ===");
+
     if (!g_playerMgr.Init()) {
+        DebugLog("Init FAILED — cs2.exe not found / modules not resolved");
         MessageBoxW(nullptr, L"Could not find cs2.exe!\nMake sure CS2 is running.", L"CS2 ESP", MB_ICONERROR);
         return 1;
     }
+    DebugLog("Attached to cs2.exe PID=%lu", g_playerMgr.GetMemory().GetPID());
 
-    CreateOverlay(hInstance);
-    HWND hwnd = FindWindowW(L"CS2_ESP_Overlay", nullptr);
+    HWND hwnd = CreateOverlay(hInstance);
+    if (!hwnd) {
+        MessageBoxW(nullptr, L"Failed to create overlay window.", L"CS2 ESP", MB_ICONERROR);
+        return 1;
+    }
+    DebugLog("Overlay HWND=%p", hwnd);
 
     g_esp.Init(hwnd);
-
     CreateThread(nullptr, 0, ESPThread, hwnd, 0, nullptr);
 
     MSG msg;
@@ -111,5 +152,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInst, LPSTR lpCmdLine, in
     }
 
     g_running = false;
+    DeleteCriticalSection(&g_espCS);
     return static_cast<int>(msg.wParam);
 }
