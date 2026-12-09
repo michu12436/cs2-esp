@@ -98,7 +98,7 @@ boneArray = *(sceneNode + 0x140 + 0x80)   // JEDEN odczyt!
 
 | Hash | Opis |
 |------|------|
-| `9bda218` | Chams: tors/kończyny/głowa + polygon; perf: render z ESPThread, batchowane RPM; fix: fallback box (niezainicjalizowane fx); cleanup: build_simple.yml |
+| `bf58eb6` | Chams: tors/kończyny/głowa + polygon; perf: render z ESPThread, batchowane RPM; fix: fallback box (niezainicjalizowane fx); cleanup: build_simple.yml |
 | `2cd7273` | Chams: filled body + view matrix double-read + per-player lerp |
 | `f14488d` | Perf: cache scan 300ms + Sleep(1) + timeBeginPeriod (15ms→2.5ms) |
 | `fdcf0ec` | Bones: reject garbage (distance + projection blowup guard) |
