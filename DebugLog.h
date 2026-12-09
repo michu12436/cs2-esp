@@ -15,7 +15,7 @@ inline void DebugLog(const char* fmt, ...) {
 
     char* slash = strrchr(path, '\\');
     if (slash) *slash = '\0';
-    strncat_s(path, MAX_PATH, "\\cs2_esp_debug.log");
+    strcat_s(path, "\\cs2_esp_debug.log");
 
     FILE* f = fopen(path, "a");
     if (!f) return;
