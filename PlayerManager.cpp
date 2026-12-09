@@ -169,12 +169,10 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
     bool doLog = (GetTickCount64() - s_lastLog) > 3000;
     if (doLog) s_lastLog = GetTickCount64();
 
-    // ── View matrix ──
-    ViewMatrix vm = {};
-    {
-        auto bytes = m_mem.ReadBytes(m_clientBase + Offsets::DW_VIEW_MATRIX, 64);
-        memcpy(vm.m, bytes.data(), 64);
-    }
+    // Fast throttle (500 ms) — view matrix / projection diagnostics
+    static ULONGLONG s_lastLogFast = 0;
+    bool doLogFast = (GetTickCount64() - s_lastLogFast) > 500;
+    if (doLogFast) s_lastLogFast = GetTickCount64();
 
     // ── Local player pawn (for team comparison + self-skip) ──
     uint64_t localPawn = m_mem.ReadU64(m_clientBase + Offsets::DW_LOCAL_PLAYER_PAWN);
@@ -234,6 +232,27 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
                  m_clientBase, localPawn, localTeam, found, players);
     }
 
+    // ── View matrix — read LAST, right before projection. The entity walk
+    //    above costs a few ms of RPM calls; reading the matrix up front left
+    //    it stale while the camera rotated (boxes lagged behind the view). ──
+    ViewMatrix vm = {};
+    {
+        auto bytes = m_mem.ReadBytes(m_clientBase + Offsets::DW_VIEW_MATRIX, 64);
+        memcpy(vm.m, bytes.data(), 64);
+    }
+
+    if (doLogFast) {
+        auto va = m_mem.ReadBytes(m_clientBase + Offsets::DW_VIEW_ANGLES, 12);
+        float pitch = 0, yaw = 0, roll = 0;
+        if (va.size() >= 12) {
+            memcpy(&pitch, va.data(), 4);
+            memcpy(&yaw, va.data() + 4, 4);
+            memcpy(&roll, va.data() + 8, 4);
+        }
+        DebugLog("View p=%.1f y=%.1f r=%.1f | VM[0][0]=%.3f VM[3][3]=%.3f",
+                 pitch, yaw, roll, vm.m[0][0], vm.m[3][3]);
+    }
+
     // ── Project to screen ──
     const float SCREEN_W = (float)GetSystemMetrics(SM_CXSCREEN);
     const float SCREEN_H = (float)GetSystemMetrics(SM_CYSCREEN);
@@ -277,12 +296,18 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
         esp.team    = (ent.team == localTeam) ? 1 : 0;   // 1 = ally, 0 = enemy
         esp.visible = vis;
 
+        if (doLogFast) {
+            DebugLog("  plr id=0x%llX scr=(%.0f,%.0f) hp=%d spotted=%d mask0=0x%X ctrl=%d vis=%d",
+                     ent.base, esp.boxX, esp.boxY, ent.health,
+                     ent.spotted ? 1 : 0, ent.spotMask0, localCtrlIdx, vis ? 1 : 0);
+        }
+
         // Temporal smoothing — kills the jitter when rotating the camera.
-        // 0.5 @ ~120 Hz ≈ 16 ms time constant: smooths tick snapping,
-        // still tracks movement without noticeable lag.
+        // 0.7 @ ~120 Hz ≈ 8 ms time constant: smooths tick snapping while
+        // staying tight to the view (0.5 lagged noticeably during rotation).
         auto it = m_smooth.find(esp.id);
         if (it != m_smooth.end()) {
-            constexpr float A = 0.5f;
+            constexpr float A = 0.7f;
             esp.boxX = it->second.boxX + (esp.boxX - it->second.boxX) * A;
             esp.boxY = it->second.boxY + (esp.boxY - it->second.boxY) * A;
             esp.boxW = it->second.boxW + (esp.boxW - it->second.boxW) * A;
