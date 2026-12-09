@@ -138,11 +138,13 @@ bool PlayerManager::ReadPlayerData(uint64_t entity, EntityInfo& info) {
         info.position.z = m_mem.ReadFloat(sceneNode + Offsets::SCN_ABS_ORIGIN + 8);
 
         // Skeleton: bone matrix array = *(sceneNode + m_modelState + 0x80).
+        // CModelState jest OSADZONY inline w scene node (dump: "m_modelState = 0x140 // CModelState"
+        // bez gwiazdki) — wiec JEDEN odczyt na sceneNode + 0x140 + 0x80.
+        // (Dwa odczyty daja smieci — potwierdzone logiem 2026-12-09: wszystkie kości
+        // projection-owaly sie w jeden punkt u kazdego gracza.)
         // Bone positions are interpolated by the game every render frame,
         // so chams drawn from them are perfectly smooth (no tick snapping).
-        uint64_t modelState = m_mem.ReadU64(sceneNode + Offsets::SCN_MODEL_STATE);
-        if (modelState)
-            info.boneArray = m_mem.ReadU64(modelState + Offsets::MODEL_BONE_ARRAY);
+        info.boneArray = m_mem.ReadU64(sceneNode + Offsets::SCN_MODEL_STATE + Offsets::MODEL_BONE_ARRAY);
     }
     if ((!info.position.x && !info.position.y && !info.position.z) ||
         std::isnan(info.position.x) || std::isnan(info.position.y) || std::isnan(info.position.z)) {
