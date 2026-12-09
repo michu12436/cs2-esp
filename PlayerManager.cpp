@@ -195,22 +195,30 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
         if (!entity) continue;
 
         found++;
-        if (doLog && found <= 10) {
-            std::string cls = GetEntityClassName(identity);
-            DebugLog("  idx %d: entity=0x%llX class=%s", i, entity, cls.c_str());
-        }
 
-        // Class-name check: only C_CSPlayerPawn (bots + real players)
+        // Class check: the list holds CONTROLLERS (CCSPlayerController),
+        // pawns are resolved via the controller's m_hPawn handle.
         std::string cls = GetEntityClassName(identity);
-        if (cls.find("PlayerPawn") == std::string::npos) continue;
+        if (cls.find("PlayerController") == std::string::npos) continue;
+
+        // Resolve pawn: handle & 0x7FFF = entity index (15 bits)
+        uint32_t pawnHandle = m_mem.ReadU32(entity + Offsets::CTRLR_HPAWN);
+        if (!pawnHandle) continue;
+        uint64_t pawn = GetEntityByIndex(pawnHandle & 0x7FFF);
+        if (!pawn) continue;
 
         EntityInfo info;
-        if (!ReadPlayerData(entity, info)) continue;
+        if (!ReadPlayerData(pawn, info)) continue;
 
         info.isPlayer = true;
-        info.isLocal  = (entity == localPawn);
+        info.isLocal  = (pawn == localPawn);
         players++;
         m_entities.push_back(info);
+
+        if (doLog) {
+            DebugLog("  idx %d: ctrl=0x%llX handle=0x%X pawn=0x%llX team=%d hp=%d",
+                     i, entity, pawnHandle, pawn, info.team, info.health);
+        }
     }
 
     if (doLog) {
