@@ -16,26 +16,30 @@ void ESPRenderer::DrawBox(HDC dc, const PlayerESP& p) {
     int w  = static_cast<int>(p.boxW);
     int h  = static_cast<int>(p.boxH);
 
-    COLORREF boxColor   = (p.team == 0) ? RGB(255, 50, 50) : RGB(50, 180, 255);
-    COLORREF healthFill = (p.team == 0) ? RGB(220, 40, 40) : RGB(40, 160, 220);
+    // --- Glow: 5 concentric 1px frames, bright core → dark falloff ---
+    // Green = visible (line of sight), red = hidden behind geometry.
+    static const COLORREF kGlowVisible[5] = {
+        RGB(120, 255, 150),   // core
+        RGB(80, 225, 115),
+        RGB(50, 180, 80),
+        RGB(32, 130, 55),
+        RGB(18, 80, 35),      // outer falloff
+    };
+    static const COLORREF kGlowHidden[5] = {
+        RGB(255, 110, 110),
+        RGB(230, 70, 70),
+        RGB(190, 42, 42),
+        RGB(130, 26, 26),
+        RGB(80, 15, 15),
+    };
+    const COLORREF* glow = p.visible ? kGlowVisible : kGlowHidden;
 
-    // --- Box background (dark fill) ---
-    HBRUSH bgBrush = CreateSolidBrush(RGB(8, 10, 16));
-    RECT bgRect = { x, y, x + w, y + h };
-    FillRect(dc, &bgRect, bgBrush);
-    DeleteObject(bgBrush);
-
-    // --- Box border (colored outline) ---
-    HPEN pen = CreatePen(PS_SOLID, 2, boxColor);
-    HPEN oldPen   = (HPEN)SelectObject(dc, pen);
-    HBRUSH noBrush = (HBRUSH)GetStockObject(NULL_BRUSH);
-    HBRUSH oldBr  = (HBRUSH)SelectObject(dc, noBrush);
-
-    Rectangle(dc, x, y, x + w, y + h);
-
-    SelectObject(dc, oldPen);
-    SelectObject(dc, oldBr);
-    DeleteObject(pen);
+    for (int o = 0; o < 5; ++o) {
+        RECT r = { x - o, y - o, x + w + o + 1, y + h + o + 1 };
+        HBRUSH br = CreateSolidBrush(glow[o]);
+        FrameRect(dc, &r, br);
+        DeleteObject(br);
+    }
 
     // --- Health bar on the left side of the box ---
     float barW = 4.f;
@@ -43,12 +47,16 @@ void ESPRenderer::DrawBox(HDC dc, const PlayerESP& p) {
     int fillH = static_cast<int>((float)h * p.health / 100.f);
 
     RECT hpBg = { hpX, y, hpX + static_cast<int>(barW), y + h };
-    HBRUSH hpBgBrush = CreateSolidBrush(RGB(35, 35, 40));
+    HBRUSH hpBgBrush = CreateSolidBrush(RGB(20, 20, 26));
     FillRect(dc, &hpBg, hpBgBrush);
     DeleteObject(hpBgBrush);
 
+    COLORREF hpColor = (p.health > 60) ? RGB(80, 230, 110)
+                     : (p.health > 30) ? RGB(230, 200, 60)
+                     : RGB(230, 70, 70);
+
     RECT hpFill = { hpX, y + h - fillH, hpX + static_cast<int>(barW), y + h };
-    HBRUSH hpFillBrush = CreateSolidBrush(healthFill);
+    HBRUSH hpFillBrush = CreateSolidBrush(hpColor);
     FillRect(dc, &hpFill, hpFillBrush);
     DeleteObject(hpFillBrush);
 
@@ -90,6 +98,7 @@ void ESPRenderer::Render(const std::vector<PlayerESP>& players) {
     // and the problem is purely in the data (entity list / projection).
     if (DEBUG_TEST_BOX) {
         PlayerESP test;
+        test.id     = 0;
         test.boxX   = 200.f;
         test.boxY   = 150.f;
         test.boxW   = 120.f;
@@ -101,8 +110,7 @@ void ESPRenderer::Render(const std::vector<PlayerESP>& players) {
     }
 
     for (const auto& p : players) {
-        if (!p.visible) continue;
-        DrawBox(memDC, p);
+        DrawBox(memDC, p);   // visibility decides the glow color, not skipping
     }
 
     BitBlt(m_dc, 0, 0, W, H, memDC, 0, 0, SRCCOPY);

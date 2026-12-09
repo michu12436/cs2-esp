@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <vector>
+#include <unordered_map>
 #include <cstdint>
 #include <string>
 #include "Memory.h"
@@ -47,9 +48,15 @@ private:
         uint8_t   team       = 255;
         bool      isPlayer   = false;
         bool      isLocal    = false;
+        bool      spotted    = false;
+        uint32_t  spotMask0  = 0;
+        uint32_t  spotMask1  = 0;
     };
 
     bool ReadPlayerData(uint64_t entity, EntityInfo& info);
 
     std::vector<EntityInfo> m_entities;
+
+    // Temporal smoothing: previous frame's boxes keyed by pawn address
+    std::unordered_map<uint64_t, PlayerESP> m_smooth, m_smoothNext;
 };

@@ -50,6 +50,11 @@ namespace Offsets {
 
     // ── C_BasePlayerPawn ──
     constexpr uint64_t PAWN_OLD_ORIGIN        = 0x14A4;     // Vector — fallback origin
+    constexpr uint64_t PAWN_SPOTTED_STATE     = 0x1EB8;     // EntitySpottedState_t
+
+    // ── EntitySpottedState_t ──
+    constexpr uint64_t SPOTTED_FLAGS          = 0x08;       // m_bSpotted (bool)
+    constexpr uint64_t SPOTTED_BY_MASK        = 0x0C;       // m_bSpottedByMask (uint32[2])
 
     // ── CBasePlayerController ──
     constexpr uint64_t CTRLR_HPAWN            = 0x6BC;      // CHandle<C_BasePlayerPawn> (u32)

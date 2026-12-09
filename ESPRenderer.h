@@ -5,11 +5,12 @@
 #include <cstdint>
 
 struct PlayerESP {
+    uint64_t id;              // pawn address — stable key for smoothing
     float boxX, boxY;     // screen-space top-left of bounding box
     float boxW, boxH;      // width / height in pixels
     int   health;           // 0–100
     uint8_t team;            // 0 = enemy (red), 1 = ally (blue)
-    bool  visible;           // PVS visibility flag
+    bool  visible;           // spotted / line-of-sight flag
 };
 
 class ESPRenderer {
@@ -26,5 +27,5 @@ private:
 public:
     // ── DEBUG: fixed test box to verify the render pipeline ──
     // (overlay window + color key + GDI). Set to false once boxes work.
-    static constexpr bool DEBUG_TEST_BOX = true;
+    static constexpr bool DEBUG_TEST_BOX = false;
 };

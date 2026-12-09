@@ -146,6 +146,12 @@ bool PlayerManager::ReadPlayerData(uint64_t entity, EntityInfo& info) {
     if (std::isnan(info.position.x) || std::isnan(info.position.y) || std::isnan(info.position.z))
         return false;
 
+    // Visibility — spotted state (set by the game when line-of-sight exists)
+    uint64_t spotState = entity + Offsets::PAWN_SPOTTED_STATE;
+    info.spotted   = m_mem.ReadU8(spotState + Offsets::SPOTTED_FLAGS) != 0;
+    info.spotMask0 = m_mem.ReadU32(spotState + Offsets::SPOTTED_BY_MASK);
+    info.spotMask1 = m_mem.ReadU32(spotState + Offsets::SPOTTED_BY_MASK + 4);
+
     return true;
 }
 
@@ -183,6 +189,7 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
     int found = 0, players = 0;
 
     uint64_t entitySys = m_mem.ReadU64(m_clientBase + Offsets::DW_ENTITY_LIST);
+    int localCtrlIdx = -1;   // entity index of the local player's controller
 
     for (int i = 0; i < MAX_INDEX && entitySys; ++i) {
 
@@ -212,6 +219,7 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
 
         info.isPlayer = true;
         info.isLocal  = (pawn == localPawn);
+        if (pawn == localPawn) localCtrlIdx = i;
         players++;
         m_entities.push_back(info);
 
@@ -251,17 +259,42 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
 
         float boxW = boxH / 2.4f;   // player aspect ratio
 
+        // Visibility: spotted by anyone, or our controller's bit in the mask
+        bool vis = ent.spotted;
+        if (!vis && localCtrlIdx >= 0) {
+            vis = (localCtrlIdx < 32)
+                ? ((ent.spotMask0 >> localCtrlIdx) & 1) != 0
+                : ((ent.spotMask1 >> (localCtrlIdx - 32)) & 1) != 0;
+        }
+
         PlayerESP esp;
+        esp.id      = ent.base;
         esp.boxX    = fx - boxW / 2.f;   // center on feet x
         esp.boxY    = boxTop;
         esp.boxW    = boxW;
         esp.boxH    = boxH;
         esp.health  = ent.health;
-        esp.team    = (ent.team == localTeam) ? 1 : 0;   // 1 = ally (blue), 0 = enemy (red)
-        esp.visible = true;
+        esp.team    = (ent.team == localTeam) ? 1 : 0;   // 1 = ally, 0 = enemy
+        esp.visible = vis;
 
+        // Temporal smoothing — kills the jitter when rotating the camera.
+        // 0.5 @ ~120 Hz ≈ 16 ms time constant: smooths tick snapping,
+        // still tracks movement without noticeable lag.
+        auto it = m_smooth.find(esp.id);
+        if (it != m_smooth.end()) {
+            constexpr float A = 0.5f;
+            esp.boxX = it->second.boxX + (esp.boxX - it->second.boxX) * A;
+            esp.boxY = it->second.boxY + (esp.boxY - it->second.boxY) * A;
+            esp.boxW = it->second.boxW + (esp.boxW - it->second.boxW) * A;
+            esp.boxH = it->second.boxH + (esp.boxH - it->second.boxH) * A;
+        }
+
+        m_smoothNext[esp.id] = esp;
         out.push_back(esp);
     }
+
+    m_smooth.swap(m_smoothNext);
+    m_smoothNext.clear();
 
     if (doLog) {
         DebugLog("Projection: out=%zu", out.size());
