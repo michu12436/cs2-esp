@@ -57,4 +57,13 @@ private:
     bool ReadPlayerData(uint64_t entity, EntityInfo& info);
 
     std::vector<EntityInfo> m_entities;
+
+    // --- scan cache ---
+    // Full entity-list walk (class-name resolution for all 64 slots) costs ~450
+    // ReadProcessMemory calls. Run it every 300 ms; in between, refresh only the
+    // cached pawns (~11 reads each). Keeps an update cycle at ~1-2 ms instead of
+    // ~8 ms — that is what removes the skeleton lag.
+    std::vector<uint64_t> m_cachedPawns;
+    ULONGLONG             m_lastFullScan      = 0;
+    int                   m_cachedLocalCtrlIdx = -1;
 };

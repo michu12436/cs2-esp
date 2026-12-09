@@ -192,53 +192,78 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
     }
 
     // ── Walk entity list ──
-    const int MAX_INDEX = 64;   // CS2 max entities ~64 (players + props)
-    int found = 0, players = 0;
+    // Full walk (class-name resolution for all 64 slots) costs ~450 RPM calls.
+    // Run it every 300 ms; in between, refresh only the cached pawns.
+    const ULONGLONG nowMs = GetTickCount64();
+    const bool fullScan = (nowMs - m_lastFullScan) >= 300;
+    int localCtrlIdx = m_cachedLocalCtrlIdx;
 
-    uint64_t entitySys = m_mem.ReadU64(m_clientBase + Offsets::DW_ENTITY_LIST);
-    int localCtrlIdx = -1;   // entity index of the local player's controller
+    if (fullScan) {
+        m_lastFullScan = nowMs;
+        m_entities.clear();
+        m_cachedPawns.clear();
+        localCtrlIdx = -1;
 
-    for (int i = 0; i < MAX_INDEX && entitySys; ++i) {
+        const int MAX_INDEX = 64;   // CS2 max entities ~64 (players + props)
+        int found = 0, players = 0;
 
-        uint64_t chunk = m_mem.ReadU64(entitySys + Offsets::ENT_CHUNK_TABLE +
-                                       Offsets::ENT_CHUNK_STRIDE * (uint64_t)(i >> Offsets::ENT_CHUNK_SHIFT));
-        if (!chunk) continue;
+        uint64_t entitySys = m_mem.ReadU64(m_clientBase + Offsets::DW_ENTITY_LIST);
 
-        uint64_t identity = chunk + Offsets::ENT_ENTRY_STRIDE * (uint64_t)(i & Offsets::ENT_INDEX_MASK);
-        uint64_t entity = m_mem.ReadU64(identity + Offsets::IDT_ENTITY);
-        if (!entity) continue;
+        for (int i = 0; i < MAX_INDEX && entitySys; ++i) {
 
-        found++;
+            uint64_t chunk = m_mem.ReadU64(entitySys + Offsets::ENT_CHUNK_TABLE +
+                                           Offsets::ENT_CHUNK_STRIDE * (uint64_t)(i >> Offsets::ENT_CHUNK_SHIFT));
+            if (!chunk) continue;
 
-        // Class check: the list holds CONTROLLERS (CCSPlayerController),
-        // pawns are resolved via the controller's m_hPawn handle.
-        std::string cls = GetEntityClassName(identity);
-        if (cls.find("PlayerController") == std::string::npos) continue;
+            uint64_t identity = chunk + Offsets::ENT_ENTRY_STRIDE * (uint64_t)(i & Offsets::ENT_INDEX_MASK);
+            uint64_t entity = m_mem.ReadU64(identity + Offsets::IDT_ENTITY);
+            if (!entity) continue;
 
-        // Resolve pawn: handle & 0x7FFF = entity index (15 bits)
-        uint32_t pawnHandle = m_mem.ReadU32(entity + Offsets::CTRLR_HPAWN);
-        if (!pawnHandle) continue;
-        uint64_t pawn = GetEntityByIndex(pawnHandle & 0x7FFF);
-        if (!pawn) continue;
+            found++;
 
-        EntityInfo info;
-        if (!ReadPlayerData(pawn, info)) continue;
+            // Class check: the list holds CONTROLLERS (CCSPlayerController),
+            // pawns are resolved via the controller's m_hPawn handle.
+            std::string cls = GetEntityClassName(identity);
+            if (cls.find("PlayerController") == std::string::npos) continue;
 
-        info.isPlayer = true;
-        info.isLocal  = (pawn == localPawn);
-        if (pawn == localPawn) localCtrlIdx = i;
-        players++;
-        m_entities.push_back(info);
+            // Resolve pawn: handle & 0x7FFF = entity index (15 bits)
+            uint32_t pawnHandle = m_mem.ReadU32(entity + Offsets::CTRLR_HPAWN);
+            if (!pawnHandle) continue;
+            uint64_t pawn = GetEntityByIndex(pawnHandle & 0x7FFF);
+            if (!pawn) continue;
+
+            EntityInfo info;
+            if (!ReadPlayerData(pawn, info)) continue;
+
+            info.isPlayer = true;
+            info.isLocal  = (pawn == localPawn);
+            if (pawn == localPawn) localCtrlIdx = i;
+            players++;
+            m_entities.push_back(info);
+            m_cachedPawns.push_back(pawn);
+
+            if (doLog) {
+                DebugLog("  idx %d: ctrl=0x%llX handle=0x%X pawn=0x%llX team=%d hp=%d",
+                         i, entity, pawnHandle, pawn, info.team, info.health);
+            }
+        }
+
+        m_cachedLocalCtrlIdx = localCtrlIdx;
 
         if (doLog) {
-            DebugLog("  idx %d: ctrl=0x%llX handle=0x%X pawn=0x%llX team=%d hp=%d",
-                     i, entity, pawnHandle, pawn, info.team, info.health);
+            DebugLog("Scan: client=0x%llX localPawn=0x%llX localTeam=%d found=%d pawns=%d",
+                     m_clientBase, localPawn, localTeam, found, players);
         }
-    }
-
-    if (doLog) {
-        DebugLog("Scan: client=0x%llX localPawn=0x%llX localTeam=%d found=%d pawns=%d",
-                 m_clientBase, localPawn, localTeam, found, players);
+    } else {
+        // Fast refresh — cached pawns only (~11 reads each, no class names)
+        m_entities.clear();
+        for (uint64_t pawn : m_cachedPawns) {
+            EntityInfo info;
+            if (!ReadPlayerData(pawn, info)) continue;
+            info.isPlayer = true;
+            info.isLocal  = (pawn == localPawn);
+            m_entities.push_back(info);
+        }
     }
 
     // ── 1. Collect targets + read skeletons (one batched read per player) ──

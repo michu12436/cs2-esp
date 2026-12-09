@@ -4,6 +4,7 @@
 // ──────────────────────────────────────────────────────
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <mmsystem.h>
 #include <atomic>
 #include <vector>
 #include "Memory.h"
@@ -13,6 +14,7 @@
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "winmm.lib")
 
 // Globals
 static PlayerManager          g_playerMgr;
@@ -102,7 +104,7 @@ HWND CreateOverlay(HINSTANCE hInst) {
     return hwnd;
 }
 
-// ── ESP update thread (runs at ~120 FPS) ──────────────
+// ── ESP update thread (fast path: ~2-3 ms per cycle) ──
 DWORD WINAPI ESPThread(LPVOID lpParam) {
     HWND hwnd = static_cast<HWND>(lpParam);
 
@@ -118,13 +120,14 @@ DWORD WINAPI ESPThread(LPVOID lpParam) {
             LeaveCriticalSection(&g_espCS);
         }
         InvalidateRect(hwnd, nullptr, FALSE);   // trigger WM_PAINT -> Render()
-        Sleep(8);                                // ~120 FPS refresh rate
+        Sleep(1);                                // fast path ~1-2 ms → data always fresh
     }
     return 0;
 }
 
 // ── WinMain ───────────────────────────────────────────
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInst, LPSTR lpCmdLine, int nCmdShow) {
+    timeBeginPeriod(1);   // 1 ms timer resolution so Sleep(1) is reliable
     InitializeCriticalSection(&g_espCS);
     DebugLog("=== CS2 ESP started ===");
 
