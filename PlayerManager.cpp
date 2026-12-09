@@ -266,6 +266,14 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
         }
     }
 
+    // ── View matrix read helper ──
+    auto readVM = [this]() {
+        ViewMatrix v = {};
+        auto bytes = m_mem.ReadBytes(m_clientBase + Offsets::DW_VIEW_MATRIX, 64);
+        if (bytes.size() >= 64) memcpy(v.m, bytes.data(), 64);
+        return v;
+    };
+
     // ── 1. Collect targets + read skeletons (one batched read per player) ──
     struct ProjPlayer {
         EntityInfo info;
@@ -273,6 +281,8 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
         bool       bok[Offsets::BONE_READ_COUNT] = {};
     };
     std::vector<ProjPlayer> proj;
+
+    const ViewMatrix vmA = readVM();   // matrix BEFORE the bone reads
 
     for (const auto& ent : m_entities) {
         if (!ent.isPlayer) continue;
@@ -299,14 +309,10 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
         proj.push_back(std::move(pp));
     }
 
-    // ── 2. View matrix — read AFTER the bone reads, right before projection.
-    //    Bones and matrix must come from the same game frame or the skeleton
-    //    tears apart while rotating / during recoil. ──
-    ViewMatrix vm = {};
-    {
-        auto bytes = m_mem.ReadBytes(m_clientBase + Offsets::DW_VIEW_MATRIX, 64);
-        memcpy(vm.m, bytes.data(), 64);
-    }
+    // ── 2. View matrix — second read AFTER the bone reads. Per player we lerp
+    //    vmA→vmB so each skeleton is projected with a matrix from the same
+    //    moment its bones were read → rigid skeleton, no tearing / camera lag. ──
+    const ViewMatrix vmB = readVM();
 
     if (doLogFast) {
         auto va = m_mem.ReadBytes(m_clientBase + Offsets::DW_VIEW_ANGLES, 12);
@@ -317,15 +323,25 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
             memcpy(&roll, va.data() + 8, 4);
         }
         DebugLog("View p=%.1f y=%.1f r=%.1f | VM[0][0]=%.3f VM[3][3]=%.3f",
-                 pitch, yaw, roll, vm.m[0][0], vm.m[3][3]);
+                 pitch, yaw, roll, vmB.m[0][0], vmB.m[3][3]);
     }
 
     // ── 3. Project bones → screen ──
     const float SCREEN_W = (float)GetSystemMetrics(SM_CXSCREEN);
     const float SCREEN_H = (float)GetSystemMetrics(SM_CYSCREEN);
 
-    for (auto& pp : proj) {
+    for (size_t pi = 0; pi < proj.size(); ++pi) {
+        auto& pp = proj[pi];
         const auto& ent = pp.info;
+
+        // Lerp matrix vmA→vmB by read order → bones + matrix from the same moment
+        ViewMatrix vm = {};
+        {
+            float f = proj.size() > 1 ? (float)pi / (float)(proj.size() - 1) : 0.f;
+            for (int r = 0; r < 4; ++r)
+                for (int c = 0; c < 4; ++c)
+                    vm.m[r][c] = vmA.m[r][c] + (vmB.m[r][c] - vmA.m[r][c]) * f;
+        }
 
         PlayerESP esp = {};
         esp.id     = ent.base;

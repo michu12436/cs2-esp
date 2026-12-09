@@ -47,6 +47,45 @@ void ESPRenderer::DrawSkeleton(HDC dc, const PlayerESP& p) {
     }
 }
 
+// ── Chams: thick capsules along the bones → filled body silhouette ──
+// Width scales with the player's on-screen height so the body reads solid
+// at any distance. 3 passes: dark glow → body fill → bright core.
+void ESPRenderer::DrawChams(HDC dc, const PlayerESP& p) {
+    static const COLORREF kVis[3]  = { RGB(20, 90, 40),   RGB(60, 210, 100),  RGB(195, 255, 215) };
+    static const COLORREF kHid[3]  = { RGB(95, 20, 20),   RGB(215, 55, 55),   RGB(255, 165, 165) };
+    static const COLORREF kAlly[3] = { RGB(20, 50, 100),  RGB(65, 145, 240),  RGB(175, 220, 255) };
+
+    const COLORREF* c = (p.team == 1) ? kAlly : (p.visible ? kVis : kHid);
+
+    // Body thickness ∝ on-screen height (clamped)
+    float h = p.boxH;
+    if (h < 8.f)    h = 8.f;
+    if (h > 2000.f) h = 2000.f;
+    float w = h * 0.16f;
+    if (w < 2.f)  w = 2.f;
+    if (w > 90.f) w = 90.f;
+
+    const float widths[3] = { w * 1.55f, w, w * 0.32f };
+
+    for (int pass = 0; pass < 3; ++pass) {
+        int pw    = (int)(widths[pass] * 65536.f);
+        int style = PS_GEOMETRIC | PS_ENDCAP_ROUND | PS_JOIN_ROUND | pw;
+        HPEN pen    = CreatePen(style, 0, c[pass]);
+        HPEN oldPen = (HPEN)SelectObject(dc, pen);
+
+        for (const auto& pr : kSkeletonPairs) {
+            const BoneScreen& a = p.bones[pr[0]];
+            const BoneScreen& b = p.bones[pr[1]];
+            if (!a.ok || !b.ok) continue;
+            MoveToEx(dc, (int)a.x, (int)a.y, nullptr);
+            LineTo(dc, (int)b.x, (int)b.y);
+        }
+
+        SelectObject(dc, oldPen);
+        DeleteObject(pen);
+    }
+}
+
 // ── Health bar + HP text, left of the player ──────────
 void ESPRenderer::DrawHealthBar(HDC dc, const PlayerESP& p) {
     int x = static_cast<int>(p.boxX) - 8;
@@ -147,7 +186,7 @@ void ESPRenderer::Render(const std::vector<PlayerESP>& players) {
 
     for (const auto& p : players) {
         if (p.hasBones) {
-            DrawSkeleton(memDC, p);      // chams — model bones through walls
+            DrawChams(memDC, p);          // filled body through walls
             DrawHealthBar(memDC, p);
         } else {
             DrawBox(memDC, p);           // fallback

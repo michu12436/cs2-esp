@@ -29,7 +29,8 @@ private:
     HWND m_hwnd = nullptr;
     HDC  m_dc   = nullptr;
 
-    void DrawSkeleton(HDC dc, const PlayerESP& p);   // chams: glowing bones
+    void DrawSkeleton(HDC dc, const PlayerESP& p);   // thin glowing bones
+    void DrawChams(HDC dc, const PlayerESP& p);      // filled body (thick capsules)
     void DrawHealthBar(HDC dc, const PlayerESP& p);
     void DrawBox(HDC dc, const PlayerESP& p);        // fallback (no bones)
 
