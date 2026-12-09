@@ -72,7 +72,7 @@ bool CreateOverlay(HINSTANCE hInst) {
     if (!hwnd) return false;
 
     // Color key: black pixels become transparent (game shows through)
-    SetLayeredWindowAttributes(hwnd, RGB(0, 0, 0), LAYERED_COLORKEY | LAYERED_ALPHA, 1);
+    SetLayeredWindowAttributes(hwnd, RGB(0, 0, 0), LWA_COLORKEY);
 
     ShowWindow(hwnd, SW_SHOW);
     return true;

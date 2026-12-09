@@ -14,27 +14,27 @@ namespace Offsets {
     constexpr const char* ENGINE_DLL_NAME = "engine2.dll";
 
     // --- Entity offsets (relative to entity base pointer) ---
-    namespace EntityOffsets {
-        inline constexpr int32_t X            = 0x6CA0;   // float — world x
-        inline constexpr int32_t Y            = 0x6C9C;   // float — world y  
-        inline constexpr int32_t Z            = 0x6CA4;   // float — world z (up)
-        inline constexpr int32_t HEALTH       = 0xFAC;     // float/int32
-        inline constexpr int32_t TYPE_FLAGS   = 0x1C;      // uint32 bitmask
-        inline constexpr int32_t TEAM         = 0xF44;     // uint8 (approximate)
-        inline constexpr int32_t NAME_INDEX   = 0x1D4C;    // int32 reference into CNameReferenceTable
-        inline constexpr int32_t BONE_ARRAY   = 0x286C;    // Vector3D* in world space (approximate)
-    }
+    struct EntityOffsets {
+        inline static constexpr int32_t X            = 0x6CA0;   // float — world x
+        inline static constexpr int32_t Y            = 0x6C9C;   // float — world y  
+        inline static constexpr int32_t Z            = 0x6CA4;   // float — world z (up)
+        inline static constexpr int32_t HEALTH       = 0xFAC;     // float/int32
+        inline static constexpr int32_t TYPE_FLAGS   = 0x1C;      // uint32 bitmask
+        inline static constexpr int32_t TEAM         = 0xF44;     // uint8 (approximate)
+        inline static constexpr int32_t NAME_INDEX   = 0x1D4C;    // int32 reference into CNameReferenceTable
+        inline static constexpr int32_t BONE_ARRAY   = 0x286C;    // Vector3D* in world space (approximate)
+    };
 
     // --- View / Camera offsets ---
-    namespace ViewOffsets {
-        inline constexpr int32_t VIEW_MATRIX = 0x4F8C;
-    }
+    struct ViewOffsets {
+        inline static constexpr int32_t VIEW_MATRIX = 0x4F8C;
+    };
 
     // --- Entity List pointer chain ---
-    namespace EntityListOffsets {
-        inline constexpr int32_t ENTITY_LIST_BASE = 0x5910;   // CEntityIdentity* array base
-        inline constexpr int32_t OWNER_ARRAY      = 0x58F8;   // CEntityHandle* owner array
-    }
+    struct EntityListOffsets {
+        inline static constexpr int32_t ENTITY_LIST_BASE = 0x5910;   // CEntityIdentity* array base
+        inline static constexpr int32_t OWNER_ARRAY      = 0x58F8;   // CEntityHandle* owner array
+    };
 
 } // namespace Offsets
 
