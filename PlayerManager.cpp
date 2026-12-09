@@ -99,10 +99,10 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
 
         EntityInfo info;
         info.base       = entPtr;
-        info.health     = m_mem.ReadInt(entPtr + Offsets::EntityOffsets::HEALTH);
-        info.position.x = m_mem.ReadFloat(entPtr + Offsets::EntityOffsets.X);
-        info.position.y = m_mem.ReadFloat(entPtr + Offsets::EntityOffsets.Y);
-        info.position.z = m_mem.ReadFloat(entPtr + Offsets::EntityOffsets.Z);
+        info.health     = m_mem.ReadInt(entPtr + Offsets::ENTITY_HEALTH);
+        info.position.x = m_mem.ReadFloat(entPtr + Offsets::ENTITY_X);
+        info.position.y = m_mem.ReadFloat(entPtr + Offsets::ENTITY_Y);
+        info.position.z = m_mem.ReadFloat(entPtr + Offsets::ENTITY_Z);
 
         // Skip invalid positions (NaN or zero)
         if (!info.position.x && !info.position.y && !info.position.z) continue;
