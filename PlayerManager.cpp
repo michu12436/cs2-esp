@@ -148,7 +148,7 @@ bool PlayerManager::ReadPlayerData(uint64_t entity, EntityInfo& info) {
 
     // Visibility — spotted state (set by the game when line-of-sight exists)
     uint64_t spotState = entity + Offsets::PAWN_SPOTTED_STATE;
-    info.spotted   = m_mem.ReadU8(spotState + Offsets::SPOTTED_FLAGS) != 0;
+    info.spotted   = (m_mem.ReadU32(spotState + Offsets::SPOTTED_FLAGS) & 0xFF) != 0;
     info.spotMask0 = m_mem.ReadU32(spotState + Offsets::SPOTTED_BY_MASK);
     info.spotMask1 = m_mem.ReadU32(spotState + Offsets::SPOTTED_BY_MASK + 4);
 
