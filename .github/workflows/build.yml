@@ -35,4 +35,3 @@ jobs:
         with:
           name: cs2-esp-windows-x64
           path: build/cs2_esp.exe
-

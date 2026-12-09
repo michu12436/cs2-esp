@@ -47,12 +47,23 @@ namespace Offsets {
 
     // ── CGameSceneNode ──
     constexpr uint64_t SCN_ABS_ORIGIN         = 0xC8;       // VectorWS — feet position
+    constexpr uint64_t SCN_MODEL_STATE        = 0x140;      // CModelState* (CSkeletonInstance)
+
+    // ── Skeleton (bones) ──
+    // boneArray = *(sceneNode + SCN_MODEL_STATE + MODEL_BONE_ARRAY)
+    // Each bone: 0x20 bytes, position = first 3 floats (world space).
+    // Bones are interpolated by the game EVERY render frame → smooth, no tick snap.
+    constexpr uint64_t MODEL_BONE_ARRAY       = 0x80;       // matrix3x4 array ptr inside CModelState
+    constexpr int      BONE_STRIDE            = 0x20;       // bytes per bone
+    constexpr int      BONE_READ_COUNT        = 30;         // read bones 0..29 (head/arms/legs)
 
     // ── C_BasePlayerPawn ──
     constexpr uint64_t PAWN_OLD_ORIGIN        = 0x14A4;     // Vector — fallback origin
     constexpr uint64_t PAWN_SPOTTED_STATE     = 0x1EB8;     // EntitySpottedState_t
 
     // ── EntitySpottedState_t ──
+    // m_bSpotted       = spotted by ANYONE (useless for our vis check — log only)
+    // m_bSpottedByMask = bit per spotter; bit = controllerIndex - 1 (0-based slot)
     constexpr uint64_t SPOTTED_FLAGS          = 0x08;       // m_bSpotted (bool)
     constexpr uint64_t SPOTTED_BY_MASK        = 0x0C;       // m_bSpottedByMask (uint32[2])
 

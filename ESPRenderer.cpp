@@ -1,4 +1,3 @@
-
 #include "ESPRenderer.h"
 #include <cmath>
 #include <cstdio>
@@ -9,28 +8,101 @@ void ESPRenderer::Init(HWND hwnd) {
     m_dc   = GetDC(hwnd);
 }
 
-// ── Draw a single player box with health bar ───────────
-void ESPRenderer::DrawBox(HDC dc, const PlayerESP& p) {
-    int x  = static_cast<int>(p.boxX);
-    int y  = static_cast<int>(p.boxY);
-    int w  = static_cast<int>(p.boxW);
-    int h  = static_cast<int>(p.boxH);
+// ── CS2 skeleton topology (bone index pairs) ──────────
+// 0 pelvis · 2 spine_2 · 4 spine_1 · 5 neck · 6 head
+// 8/9/10 arm L · 13/14/15 arm R · 22/23/24 leg L · 25/26/27 leg R
+static const int kSkeletonPairs[][2] = {
+    { 6,  5}, { 5,  4}, { 4,  2}, { 2,  0},   // head → neck → spine → pelvis
+    { 5,  8}, { 8,  9}, { 9, 10},             // left arm
+    { 5, 13}, {13, 14}, {14, 15},             // right arm
+    { 0, 22}, {22, 23}, {23, 24},             // left leg
+    { 0, 25}, {25, 26}, {26, 27},             // right leg
+};
 
-    // --- Glow: 5 concentric 1px frames, bright core → dark falloff ---
-    // Green = visible (line of sight), red = hidden behind geometry.
+// ── Chams skeleton: 3 glow passes — wide dark halo → bright core ──
+void ESPRenderer::DrawSkeleton(HDC dc, const PlayerESP& p) {
+    static const int      kW[3]  = { 7, 4, 2 };
+    static const COLORREF kVis[3]  = { RGB(15, 80, 35),  RGB(55, 205, 95),  RGB(175, 255, 195) };
+    static const COLORREF kHid[3]  = { RGB(85, 15, 15),  RGB(210, 50, 50),  RGB(255, 150, 150) };
+    static const COLORREF kAlly[3] = { RGB(15, 45, 90),  RGB(60, 140, 235), RGB(160, 215, 255) };
+
+    const COLORREF* c = (p.team == 1) ? kAlly : (p.visible ? kVis : kHid);
+
+    for (int pass = 0; pass < 3; ++pass) {
+        // Geometric pen: round caps/joins, width in HIWORD of style
+        int style = PS_GEOMETRIC | PS_ENDCAP_ROUND | PS_JOIN_ROUND | (kW[pass] << 16);
+        HPEN pen = CreatePen(style, 0, c[pass]);
+        HPEN oldPen = (HPEN)SelectObject(dc, pen);
+
+        for (const auto& pr : kSkeletonPairs) {
+            const BoneScreen& a = p.bones[pr[0]];
+            const BoneScreen& b = p.bones[pr[1]];
+            if (!a.ok || !b.ok) continue;
+            MoveToEx(dc, (int)a.x, (int)a.y, nullptr);
+            LineTo(dc, (int)b.x, (int)b.y);
+        }
+
+        SelectObject(dc, oldPen);
+        DeleteObject(pen);
+    }
+}
+
+// ── Health bar + HP text, left of the player ──────────
+void ESPRenderer::DrawHealthBar(HDC dc, const PlayerESP& p) {
+    int x = static_cast<int>(p.boxX) - 8;
+    int y = static_cast<int>(p.boxY);
+    int h = static_cast<int>(p.boxH);
+    if (h < 4) return;
+
+    const int barW = 4;
+    int fillH = static_cast<int>((float)h * p.health / 100.f);
+
+    RECT bg = { x, y, x + barW, y + h };
+    HBRUSH bgBrush = CreateSolidBrush(RGB(20, 20, 26));
+    FillRect(dc, &bg, bgBrush);
+    DeleteObject(bgBrush);
+
+    COLORREF hpColor = (p.health > 60) ? RGB(80, 230, 110)
+                     : (p.health > 30) ? RGB(230, 200, 60)
+                     :                   RGB(230, 70, 70);
+
+    RECT fill = { x, y + h - fillH, x + barW, y + h };
+    HBRUSH fillBrush = CreateSolidBrush(hpColor);
+    FillRect(dc, &fill, fillBrush);
+    DeleteObject(fillBrush);
+
+    // HP number just left of the bar
+    char hpStr[8];
+    snprintf(hpStr, sizeof(hpStr), "%d", p.health);
+
+    HFONT font = CreateFontA(12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+        DEFAULT_PITCH | FF_SWISS, "Consolas");
+    HFONT oldFont = (HFONT)SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(255, 255, 255));
+
+    RECT textRc = { x - 28, y + h - 15, x - 3, y + h };
+    DrawTextA(dc, hpStr, -1, &textRc, DT_RIGHT | DT_BOTTOM | DT_NOCLIP);
+
+    SelectObject(dc, oldFont);
+    DeleteObject(font);
+}
+
+// ── Fallback: glowing box when bone read fails ────────
+void ESPRenderer::DrawBox(HDC dc, const PlayerESP& p) {
+    int x = static_cast<int>(p.boxX);
+    int y = static_cast<int>(p.boxY);
+    int w = static_cast<int>(p.boxW);
+    int h = static_cast<int>(p.boxH);
+
     static const COLORREF kGlowVisible[5] = {
-        RGB(120, 255, 150),   // core
-        RGB(80, 225, 115),
-        RGB(50, 180, 80),
-        RGB(32, 130, 55),
-        RGB(18, 80, 35),      // outer falloff
+        RGB(120, 255, 150), RGB(80, 225, 115), RGB(50, 180, 80),
+        RGB(32, 130, 55),   RGB(18, 80, 35),
     };
     static const COLORREF kGlowHidden[5] = {
-        RGB(255, 110, 110),
-        RGB(230, 70, 70),
-        RGB(190, 42, 42),
-        RGB(130, 26, 26),
-        RGB(80, 15, 15),
+        RGB(255, 110, 110), RGB(230, 70, 70),  RGB(190, 42, 42),
+        RGB(130, 26, 26),   RGB(80, 15, 15),
     };
     const COLORREF* glow = p.visible ? kGlowVisible : kGlowHidden;
 
@@ -40,43 +112,6 @@ void ESPRenderer::DrawBox(HDC dc, const PlayerESP& p) {
         FrameRect(dc, &r, br);
         DeleteObject(br);
     }
-
-    // --- Health bar on the left side of the box ---
-    float barW = 4.f;
-    int hpX = x - static_cast<int>(barW) - 2;
-    int fillH = static_cast<int>((float)h * p.health / 100.f);
-
-    RECT hpBg = { hpX, y, hpX + static_cast<int>(barW), y + h };
-    HBRUSH hpBgBrush = CreateSolidBrush(RGB(20, 20, 26));
-    FillRect(dc, &hpBg, hpBgBrush);
-    DeleteObject(hpBgBrush);
-
-    COLORREF hpColor = (p.health > 60) ? RGB(80, 230, 110)
-                     : (p.health > 30) ? RGB(230, 200, 60)
-                     : RGB(230, 70, 70);
-
-    RECT hpFill = { hpX, y + h - fillH, hpX + static_cast<int>(barW), y + h };
-    HBRUSH hpFillBrush = CreateSolidBrush(hpColor);
-    FillRect(dc, &hpFill, hpFillBrush);
-    DeleteObject(hpFillBrush);
-
-    // --- Health text inside the box ---
-    char healthStr[8];
-    snprintf(healthStr, sizeof(healthStr), "%d", p.health);
-    
-    RECT textRc = { x + 4, y + h - 16, x + w - 4, y + h };
-
-    HFONT font = CreateFontA(12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-        DEFAULT_PITCH | FF_SWISS, "Consolas");
-    HFONT oldFont = (HFONT)SelectObject(dc, font);
-
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, RGB(255, 255, 255));
-    DrawTextA(dc, healthStr, -1, &textRc, DT_LEFT | DT_BOTTOM | DT_NOCLIP);
-
-    SelectObject(dc, oldFont);
-    DeleteObject(font);
 }
 
 // ── Main render function ────────────────────────────────
@@ -93,24 +128,31 @@ void ESPRenderer::Render(const std::vector<PlayerESP>& players) {
     RECT fullRect = { 0, 0, W, H };
     FillRect(memDC, &fullRect, (HBRUSH)GetStockObject(BLACK_BRUSH));
 
-    // DEBUG: fixed test box — if you can see THIS box over CS2,
-    // the overlay pipeline (layered window, color key, WM_PAINT) works
-    // and the problem is purely in the data (entity list / projection).
+    // DEBUG: fixed test box — verifies overlay pipeline (layered window,
+    // color key, WM_PAINT) independent of the data side.
     if (DEBUG_TEST_BOX) {
-        PlayerESP test;
-        test.id     = 0;
-        test.boxX   = 200.f;
-        test.boxY   = 150.f;
-        test.boxW   = 120.f;
-        test.boxH   = 260.f;
-        test.health = 77;
-        test.team   = 0;
-        test.visible = true;
+        PlayerESP test = {};
+        test.id       = 0;
+        test.boxX     = 200.f;
+        test.boxY     = 150.f;
+        test.boxW     = 120.f;
+        test.boxH     = 260.f;
+        test.health   = 77;
+        test.team     = 0;
+        test.visible  = true;
+        test.hasBones = false;
         DrawBox(memDC, test);
+        DrawHealthBar(memDC, test);
     }
 
     for (const auto& p : players) {
-        DrawBox(memDC, p);   // visibility decides the glow color, not skipping
+        if (p.hasBones) {
+            DrawSkeleton(memDC, p);      // chams — model bones through walls
+            DrawHealthBar(memDC, p);
+        } else {
+            DrawBox(memDC, p);           // fallback
+            DrawHealthBar(memDC, p);
+        }
     }
 
     BitBlt(m_dc, 0, 0, W, H, memDC, 0, 0, SRCCOPY);

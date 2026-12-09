@@ -9,3 +9,6 @@ cmake-build-*/
 cmake-build-debug/
 CMakeCache.txt
 CMakeFiles/
+
+cs2_esp_debug.log
+

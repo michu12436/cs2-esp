@@ -44,11 +44,12 @@ private:
     struct EntityInfo {
         uint64_t  base       = 0;
         Vector3D  position   = {};
+        uint64_t  boneArray  = 0;        // matrix3x4[30+] — sceneNode→modelState+0x80
         int       health     = 0;
         uint8_t   team       = 255;
         bool      isPlayer   = false;
         bool      isLocal    = false;
-        bool      spotted    = false;
+        bool      spotted    = false;    // spotted by ANYONE (log only)
         uint32_t  spotMask0  = 0;
         uint32_t  spotMask1  = 0;
     };
@@ -56,7 +57,4 @@ private:
     bool ReadPlayerData(uint64_t entity, EntityInfo& info);
 
     std::vector<EntityInfo> m_entities;
-
-    // Temporal smoothing: previous frame's boxes keyed by pawn address
-    std::unordered_map<uint64_t, PlayerESP> m_smooth, m_smoothNext;
 };

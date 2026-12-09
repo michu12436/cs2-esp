@@ -136,6 +136,13 @@ bool PlayerManager::ReadPlayerData(uint64_t entity, EntityInfo& info) {
         info.position.x = m_mem.ReadFloat(sceneNode + Offsets::SCN_ABS_ORIGIN);
         info.position.y = m_mem.ReadFloat(sceneNode + Offsets::SCN_ABS_ORIGIN + 4);
         info.position.z = m_mem.ReadFloat(sceneNode + Offsets::SCN_ABS_ORIGIN + 8);
+
+        // Skeleton: bone matrix array = *(sceneNode + m_modelState + 0x80).
+        // Bone positions are interpolated by the game every render frame,
+        // so chams drawn from them are perfectly smooth (no tick snapping).
+        uint64_t modelState = m_mem.ReadU64(sceneNode + Offsets::SCN_MODEL_STATE);
+        if (modelState)
+            info.boneArray = m_mem.ReadU64(modelState + Offsets::MODEL_BONE_ARRAY);
     }
     if ((!info.position.x && !info.position.y && !info.position.z) ||
         std::isnan(info.position.x) || std::isnan(info.position.y) || std::isnan(info.position.z)) {
@@ -232,9 +239,42 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
                  m_clientBase, localPawn, localTeam, found, players);
     }
 
-    // ── View matrix — read LAST, right before projection. The entity walk
-    //    above costs a few ms of RPM calls; reading the matrix up front left
-    //    it stale while the camera rotated (boxes lagged behind the view). ──
+    // ── 1. Collect targets + read skeletons (one batched read per player) ──
+    struct ProjPlayer {
+        EntityInfo info;
+        Vector3D   wb[Offsets::BONE_READ_COUNT];   // world-space bone positions
+        bool       bok[Offsets::BONE_READ_COUNT] = {};
+    };
+    std::vector<ProjPlayer> proj;
+
+    for (const auto& ent : m_entities) {
+        if (!ent.isPlayer) continue;
+        if (ent.isLocal) continue;                            // skip own pawn
+        if (ent.health <= 0 || ent.health > 100) continue;    // dead / invalid
+
+        ProjPlayer pp;
+        pp.info = ent;
+
+        if (ent.boneArray) {
+            auto raw = m_mem.ReadBytes(ent.boneArray,
+                        (size_t)Offsets::BONE_READ_COUNT * Offsets::BONE_STRIDE);
+            if (raw.size() >= (size_t)Offsets::BONE_READ_COUNT * Offsets::BONE_STRIDE) {
+                for (int b = 0; b < Offsets::BONE_READ_COUNT; ++b) {
+                    const float* f = reinterpret_cast<const float*>(
+                                         raw.data() + b * Offsets::BONE_STRIDE);
+                    pp.wb[b]  = { f[0], f[1], f[2] };
+                    pp.bok[b] = std::isfinite(f[0]) && std::isfinite(f[1]) && std::isfinite(f[2])
+                             && std::fabs(f[0]) < 100000.f && std::fabs(f[1]) < 100000.f
+                             && std::fabs(f[2]) < 100000.f;
+                }
+            }
+        }
+        proj.push_back(std::move(pp));
+    }
+
+    // ── 2. View matrix — read AFTER the bone reads, right before projection.
+    //    Bones and matrix must come from the same game frame or the skeleton
+    //    tears apart while rotating / during recoil. ──
     ViewMatrix vm = {};
     {
         auto bytes = m_mem.ReadBytes(m_clientBase + Offsets::DW_VIEW_MATRIX, 64);
@@ -253,73 +293,85 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
                  pitch, yaw, roll, vm.m[0][0], vm.m[3][3]);
     }
 
-    // ── Project to screen ──
+    // ── 3. Project bones → screen ──
     const float SCREEN_W = (float)GetSystemMetrics(SM_CXSCREEN);
     const float SCREEN_H = (float)GetSystemMetrics(SM_CYSCREEN);
 
-    for (const auto& ent : m_entities) {
-        if (!ent.isPlayer) continue;
-        if (ent.isLocal) continue;                       // skip own pawn
-        if (ent.health <= 0 || ent.health > 100) continue;  // dead / invalid
+    for (auto& pp : proj) {
+        const auto& ent = pp.info;
 
-        // Feet + head (player ~72 units tall; head a bit lower for box fit)
-        Vector3D feet = ent.position;
-        Vector3D head = { feet.x, feet.y, feet.z + 72.f };
+        PlayerESP esp = {};
+        esp.id     = ent.base;
+        esp.health = ent.health;
+        esp.team   = (ent.team == localTeam) ? 1 : 0;   // 1 = ally, 0 = enemy
 
-        float fx, fy, hx, hy;
-        bool okFeet = vm.WorldToScreen(feet, SCREEN_W, SCREEN_H, fx, fy, false);
-        bool okHead = vm.WorldToScreen(head, SCREEN_W, SCREEN_H, hx, hy, false);
-        if (!okFeet && !okHead) continue;
+        // Visibility — OUR controller's bit in m_bSpottedByMask.
+        // The mask is 0-based per player slot while controller entity indices
+        // start at 1 → bit = localCtrlIdx - 1.  (m_bSpotted alone means
+        // "spotted by ANYONE" — a bot seeing him across the map turned every
+        // enemy green, so it is log-only now.)
+        int bitM1 = localCtrlIdx - 1;
+        int bitC  = localCtrlIdx;
+        bool visM1 = (bitM1 >= 0) && (bitM1 < 32 ? ((ent.spotMask0 >> bitM1) & 1) != 0
+                                                  : ((ent.spotMask1 >> (bitM1 - 32)) & 1) != 0);
+        bool visC  = (bitC >= 0 && bitC < 32) && ((ent.spotMask0 >> bitC) & 1) != 0;
+        esp.visible = visM1;
 
-        float boxTop    = okHead ? hy : fy - 200.f;
-        float boxBottom = okFeet ? fy : boxTop + 200.f;
-        float boxH      = boxBottom - boxTop;
-        if (boxH < 10.f) continue;
-
-        float boxW = boxH / 2.4f;   // player aspect ratio
-
-        // Visibility: spotted by anyone, or our controller's bit in the mask
-        bool vis = ent.spotted;
-        if (!vis && localCtrlIdx >= 0) {
-            vis = (localCtrlIdx < 32)
-                ? ((ent.spotMask0 >> localCtrlIdx) & 1) != 0
-                : ((ent.spotMask1 >> (localCtrlIdx - 32)) & 1) != 0;
+        // Project every bone; bbox = min/max of projected bones
+        float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
+        int onScreen = 0;
+        for (int b = 0; b < Offsets::BONE_READ_COUNT; ++b) {
+            float sx, sy;
+            bool ok = pp.bok[b] &&
+                vm.WorldToScreen(pp.wb[b], SCREEN_W, SCREEN_H, sx, sy, false);
+            esp.bones[b].ok = ok;
+            if (ok) {
+                esp.bones[b].x = sx;
+                esp.bones[b].y = sy;
+                if (sx < minX) minX = sx;
+                if (sy < minY) minY = sy;
+                if (sx > maxX) maxX = sx;
+                if (sy > maxY) maxY = sy;
+                onScreen++;
+            }
         }
 
-        PlayerESP esp;
-        esp.id      = ent.base;
-        esp.boxX    = fx - boxW / 2.f;   // center on feet x
-        esp.boxY    = boxTop;
-        esp.boxW    = boxW;
-        esp.boxH    = boxH;
-        esp.health  = ent.health;
-        esp.team    = (ent.team == localTeam) ? 1 : 0;   // 1 = ally, 0 = enemy
-        esp.visible = vis;
+        if (onScreen >= 2) {
+            esp.hasBones = true;
+            esp.boxX = minX;  esp.boxY = minY;
+            esp.boxW = maxX - minX;  esp.boxH = maxY - minY;
+        } else {
+            // Fallback: feet + head box (bones unreadable / off-screen)
+            esp.hasBones = false;
+            Vector3D feet = ent.position;
+            Vector3D head = { feet.x, feet.y, feet.z + 72.f };
+            float fx, fy, hx, hy;
+            bool okFeet = vm.WorldToScreen(feet, SCREEN_W, SCREEN_H, fx, fy, false);
+            bool okHead = vm.WorldToScreen(head, SCREEN_W, SCREEN_H, hx, hy, false);
+            if (!okFeet && !okHead) continue;
+
+            float boxTop    = okHead ? hy : fy - 200.f;
+            float boxBottom = okFeet ? fy : boxTop + 200.f;
+            float boxH      = boxBottom - boxTop;
+            if (boxH < 10.f) continue;
+            float boxW = boxH / 2.4f;
+
+            esp.boxX = fx - boxW / 2.f;
+            esp.boxY = boxTop;
+            esp.boxW = boxW;
+            esp.boxH = boxH;
+        }
 
         if (doLogFast) {
-            DebugLog("  plr id=0x%llX scr=(%.0f,%.0f) hp=%d spotted=%d mask0=0x%X ctrl=%d vis=%d",
-                     ent.base, esp.boxX, esp.boxY, ent.health,
-                     ent.spotted ? 1 : 0, ent.spotMask0, localCtrlIdx, vis ? 1 : 0);
+            DebugLog("  plr id=0x%llX bones=%d scr=(%.0f,%.0f) hp=%d mask0=0x%X ctrl=%d "
+                     "bit[ctrl-1]=%d bit[ctrl]=%d vis=%d",
+                     ent.base, esp.hasBones ? 1 : 0, esp.boxX, esp.boxY, ent.health,
+                     ent.spotMask0, localCtrlIdx,
+                     visM1 ? 1 : 0, visC ? 1 : 0, esp.visible ? 1 : 0);
         }
 
-        // Temporal smoothing — kills the jitter when rotating the camera.
-        // 0.7 @ ~120 Hz ≈ 8 ms time constant: smooths tick snapping while
-        // staying tight to the view (0.5 lagged noticeably during rotation).
-        auto it = m_smooth.find(esp.id);
-        if (it != m_smooth.end()) {
-            constexpr float A = 0.7f;
-            esp.boxX = it->second.boxX + (esp.boxX - it->second.boxX) * A;
-            esp.boxY = it->second.boxY + (esp.boxY - it->second.boxY) * A;
-            esp.boxW = it->second.boxW + (esp.boxW - it->second.boxW) * A;
-            esp.boxH = it->second.boxH + (esp.boxH - it->second.boxH) * A;
-        }
-
-        m_smoothNext[esp.id] = esp;
         out.push_back(esp);
     }
-
-    m_smooth.swap(m_smoothNext);
-    m_smoothNext.clear();
 
     if (doLog) {
         DebugLog("Projection: out=%zu", out.size());

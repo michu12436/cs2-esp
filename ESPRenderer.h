@@ -1,16 +1,23 @@
-
 #pragma once
 #include <windows.h>
 #include <vector>
 #include <cstdint>
 
+// Screen-space bone position (projected from world space)
+struct BoneScreen {
+    float x, y;
+    bool  ok;
+};
+
 struct PlayerESP {
-    uint64_t id;              // pawn address — stable key for smoothing
-    float boxX, boxY;     // screen-space top-left of bounding box
-    float boxW, boxH;      // width / height in pixels
-    int   health;           // 0–100
-    uint8_t team;            // 0 = enemy (red), 1 = ally (blue)
-    bool  visible;           // spotted / line-of-sight flag
+    uint64_t id;                  // pawn address — stable key
+    BoneScreen bones[30];         // projected bones (CS2 bone indices 0..29)
+    float boxX, boxY;             // bbox derived from bones — used by health bar
+    float boxW, boxH;
+    int   health;                 // 0–100
+    uint8_t team;                 // 0 = enemy, 1 = ally
+    bool  visible;                // our controller's bit in m_bSpottedByMask
+    bool  hasBones;               // false → fallback to plain box
 };
 
 class ESPRenderer {
@@ -22,10 +29,11 @@ private:
     HWND m_hwnd = nullptr;
     HDC  m_dc   = nullptr;
 
-    void DrawBox(HDC dc, const PlayerESP& p);
+    void DrawSkeleton(HDC dc, const PlayerESP& p);   // chams: glowing bones
+    void DrawHealthBar(HDC dc, const PlayerESP& p);
+    void DrawBox(HDC dc, const PlayerESP& p);        // fallback (no bones)
 
 public:
     // ── DEBUG: fixed test box to verify the render pipeline ──
-    // (overlay window + color key + GDI). Set to false once boxes work.
     static constexpr bool DEBUG_TEST_BOX = false;
 };
