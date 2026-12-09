@@ -1,4 +1,3 @@
-
 cmake_minimum_required(VERSION 3.20)
 project(cs2_esp LANGUAGES CXX)
 
@@ -37,7 +36,6 @@ target_compile_definitions(cs2_esp PRIVATE
     _UNICODE
 )
 
-# Multi-processor compilation boost (optional but nice)
 if(MSVC)
     target_compile_options(cs2_esp PRIVATE /EHsc /O2 /W3)
 endif()

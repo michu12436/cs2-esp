@@ -115,7 +115,7 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
         info.team = 0;   // TODO: resolve ally vs enemy
 
         // Check if this is a player (not just a prop) by checking entity type flags
-        uint32_t entityType = m_mem.ReadU32(entPtr + 0x1C);   // approximate offset for entityType
+        uint32_t entityType = m_mem.ReadU32(entPtr + Offsets::ENTITY_TYPE_FLAGS);   // approximate offset for entityType
         info.isPlayer = (entityType & 0x40) != 0 || entityType == 0x4E;
 
         if (!info.isPlayer && info.health <= 0) continue;
@@ -159,7 +159,10 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
         esp.boxY    = screenY - boxH;       // top-left corner (z is up in Source)
         esp.boxW    = boxW;
         esp.boxH    = boxH;
-        esp.health   = ent.health > 0 ? std::min(ent.health, 100) : 0;
+        int hp = ent.health;
+        if (hp < 0) hp = 0;
+        if (hp > 100) hp = 100;
+        esp.health   = hp;
         esp.team     = ent.team;
         esp.visible  = true;                 // TODO: PVS visibility check
 
