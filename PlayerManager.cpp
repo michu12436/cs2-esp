@@ -127,24 +127,36 @@ std::string PlayerManager::GetEntityClassName(uint64_t identity) {
 // ──────────────────────────────────────────────────────
 bool PlayerManager::ReadPlayerData(uint64_t entity, EntityInfo& info) {
     info.base   = entity;
-    info.health = m_mem.ReadInt(entity + Offsets::ENT_HEALTH);
-    info.team   = (uint8_t)m_mem.ReadU32(entity + Offsets::ENT_TEAMNUM) & 0xFF;
+
+    // Health (0x34C) + team (0x3E7) fit in ONE 0xA0-byte read (saves an RPM)
+    auto ht = m_mem.ReadBytes(entity + Offsets::ENT_HEALTH, 0xA0);
+    if (ht.size() >= 0xA0) {
+        info.health = *reinterpret_cast<const int32_t*>(ht.data());
+        info.team   = ht[Offsets::ENT_TEAMNUM - Offsets::ENT_HEALTH];
+    }
 
     // Origin: scene node absolute origin (feet), fallback to m_vOldOrigin
     uint64_t sceneNode = m_mem.ReadU64(entity + Offsets::ENT_SCENENODE);
     if (sceneNode) {
-        info.position.x = m_mem.ReadFloat(sceneNode + Offsets::SCN_ABS_ORIGIN);
-        info.position.y = m_mem.ReadFloat(sceneNode + Offsets::SCN_ABS_ORIGIN + 4);
-        info.position.z = m_mem.ReadFloat(sceneNode + Offsets::SCN_ABS_ORIGIN + 8);
-
-        // Skeleton: bone matrix array = *(sceneNode + m_modelState + 0x80).
+        // ABS_ORIGIN (0xC8) and the bone-array pointer (0x140 + 0x80) fit in
+        // ONE 0x110-byte read (saves an RPM).
         // CModelState jest OSADZONY inline w scene node (dump: "m_modelState = 0x140 // CModelState"
-        // bez gwiazdki) — wiec JEDEN odczyt na sceneNode + 0x140 + 0x80.
+        // bez gwiazdki) — wiec pointer do boneArray leci wprost pod sceneNode + 0x1C0.
         // (Dwa odczyty daja smieci — potwierdzone logiem 2026-12-09: wszystkie kości
         // projection-owaly sie w jeden punkt u kazdego gracza.)
         // Bone positions are interpolated by the game every render frame,
         // so chams drawn from them are perfectly smooth (no tick snapping).
-        info.boneArray = m_mem.ReadU64(sceneNode + Offsets::SCN_MODEL_STATE + Offsets::MODEL_BONE_ARRAY);
+        auto sn = m_mem.ReadBytes(sceneNode + Offsets::SCN_ABS_ORIGIN, 0x110);
+        if (sn.size() >= 0x110) {
+            const float* f = reinterpret_cast<const float*>(sn.data());
+            info.position.x = f[0];
+            info.position.y = f[1];
+            info.position.z = f[2];
+
+            const uint64_t kBoneArrayOff =
+                Offsets::SCN_MODEL_STATE + Offsets::MODEL_BONE_ARRAY - Offsets::SCN_ABS_ORIGIN;
+            memcpy(&info.boneArray, sn.data() + kBoneArrayOff, sizeof(info.boneArray));
+        }
     }
     if ((!info.position.x && !info.position.y && !info.position.z) ||
         std::isnan(info.position.x) || std::isnan(info.position.y) || std::isnan(info.position.z)) {
@@ -327,8 +339,8 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
     }
 
     // ── 3. Project bones → screen ──
-    const float SCREEN_W = (float)GetSystemMetrics(SM_CXSCREEN);
-    const float SCREEN_H = (float)GetSystemMetrics(SM_CYSCREEN);
+    static const float SCREEN_W = (float)GetSystemMetrics(SM_CXSCREEN);
+    static const float SCREEN_H = (float)GetSystemMetrics(SM_CYSCREEN);
 
     for (size_t pi = 0; pi < proj.size(); ++pi) {
         auto& pp = proj[pi];
@@ -404,8 +416,8 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
             esp.hasBones = false;
             Vector3D feet = ent.position;
             Vector3D head = { feet.x, feet.y, feet.z + 72.f };
-            float fx, fy, hx, hy;
-            bool okFeet = vm.WorldToScreen(feet, SCREEN_W, SCREEN_H, fx, fy, false);
+            float fx = 0.f, fy = 0.f, hx = 0.f, hy = 0.f;   // init: WorldToScreen
+            bool okFeet = vm.WorldToScreen(feet, SCREEN_W, SCREEN_H, fx, fy, false);  // leaves outX/outY untouched on failure
             bool okHead = vm.WorldToScreen(head, SCREEN_W, SCREEN_H, hx, hy, false);
             if (!okFeet && !okHead) continue;
 
@@ -414,8 +426,11 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
             float boxH      = boxBottom - boxTop;
             if (boxH < 10.f) continue;
             float boxW = boxH / 2.4f;
+            // Center x from whichever point is on screen (feet may be off-screen
+            // while the head is visible — fx would be garbage then)
+            float cx = okHead ? hx : fx;
 
-            esp.boxX = fx - boxW / 2.f;
+            esp.boxX = cx - boxW / 2.f;
             esp.boxY = boxTop;
             esp.boxW = boxW;
             esp.boxH = boxH;

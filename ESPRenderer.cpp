@@ -6,6 +6,9 @@
 void ESPRenderer::Init(HWND hwnd) {
     m_hwnd = hwnd;
     m_dc   = GetDC(hwnd);
+    m_hpFont = CreateFontA(12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+        DEFAULT_PITCH | FF_SWISS, "Consolas");
 }
 
 // ── CS2 skeleton topology (bone index pairs) ──────────
@@ -48,8 +51,21 @@ void ESPRenderer::DrawSkeleton(HDC dc, const PlayerESP& p) {
 }
 
 // ── Chams: thick capsules along the bones → filled body silhouette ──
-// Width scales with the player's on-screen height so the body reads solid
-// at any distance. 3 passes: dark glow → body fill → bright core.
+// Torso thick, limbs thinner, head a filled circle, plus a solid shoulder→
+// hip quad so the body never reads as a spider. 3 passes: dark halo →
+// body fill → bright core. Width scales with the player's on-screen height.
+struct ChamsSeg { int a, b; };
+
+static const ChamsSeg kTorsoSegs[] = {          // head → neck → spine → pelvis
+    { 6,  5}, { 5,  4}, { 4,  2}, { 2,  0},
+};
+static const ChamsSeg kLimbSegs[] = {           // arms + legs
+    { 5,  8}, { 8,  9}, { 9, 10},               // left arm
+    { 5, 13}, {13, 14}, {14, 15},               // right arm
+    { 0, 22}, {22, 23}, {23, 24},               // left leg
+    { 0, 25}, {25, 26}, {26, 27},               // right leg
+};
+
 void ESPRenderer::DrawChams(HDC dc, const PlayerESP& p) {
     static const COLORREF kVis[3]  = { RGB(20, 90, 40),   RGB(60, 210, 100),  RGB(195, 255, 215) };
     static const COLORREF kHid[3]  = { RGB(95, 20, 20),   RGB(215, 55, 55),   RGB(255, 165, 165) };
@@ -65,24 +81,69 @@ void ESPRenderer::DrawChams(HDC dc, const PlayerESP& p) {
     if (w < 2.f)  w = 2.f;
     if (w > 90.f) w = 90.f;
 
-    const float widths[3] = { w * 1.55f, w, w * 0.32f };
+    const float passMul[3] = { 1.6f, 1.0f, 0.35f };   // halo / body / core
 
     for (int pass = 0; pass < 3; ++pass) {
-        int pw    = (int)(widths[pass] * 65536.f);
-        int style = PS_GEOMETRIC | PS_ENDCAP_ROUND | PS_JOIN_ROUND | pw;
-        HPEN pen    = CreatePen(style, 0, c[pass]);
-        HPEN oldPen = (HPEN)SelectObject(dc, pen);
+        // Solid torso: shoulder → hip quad (body pass only)
+        if (pass == 1 && p.bones[8].ok && p.bones[13].ok &&
+                             p.bones[25].ok && p.bones[22].ok) {
+            POINT torso[4] = {
+                { (int)p.bones[8].x,  (int)p.bones[8].y  },
+                { (int)p.bones[13].x, (int)p.bones[13].y },
+                { (int)p.bones[25].x, (int)p.bones[25].y },
+                { (int)p.bones[22].x, (int)p.bones[22].y },
+            };
+            HBRUSH br    = CreateSolidBrush(c[1]);
+            HBRUSH oldBr = (HBRUSH)SelectObject(dc, br);
+            Polygon(dc, torso, 4);
+            SelectObject(dc, oldBr);
+            DeleteObject(br);
+        }
 
-        for (const auto& pr : kSkeletonPairs) {
-            const BoneScreen& a = p.bones[pr[0]];
-            const BoneScreen& b = p.bones[pr[1]];
+        // Head: filled circle on the head bone
+        if (p.bones[6].ok) {
+            float r = w * 0.8f * passMul[pass];
+            RECT hr = { (int)(p.bones[6].x - r), (int)(p.bones[6].y - r),
+                        (int)(p.bones[6].x + r), (int)(p.bones[6].y + r) };
+            HBRUSH br    = CreateSolidBrush(c[pass]);
+            HBRUSH oldBr = (HBRUSH)SelectObject(dc, br);
+            FillEllipse(dc, &hr, br);
+            SelectObject(dc, oldBr);
+            DeleteObject(br);
+        }
+
+        // Torso pen (thick) + limb pen (thin), round caps/joins
+        auto makePen = [&](float widthPx) -> HPEN {
+            int pw = (int)(widthPx * 65536.f);
+            if (pw < 65536) pw = 65536;                    // ≥ 1 px
+            int style = PS_GEOMETRIC | PS_ENDCAP_ROUND | PS_JOIN_ROUND | pw;
+            return CreatePen(style, 0, c[pass]);
+        };
+
+        HPEN torsoPen = makePen(w * 1.15f * passMul[pass]);
+        HPEN limbPen  = makePen(w * 0.55f * passMul[pass]);
+        HPEN oldPen   = (HPEN)SelectObject(dc, torsoPen);
+
+        for (const auto& s : kTorsoSegs) {
+            const BoneScreen& a = p.bones[s.a];
+            const BoneScreen& b = p.bones[s.b];
+            if (!a.ok || !b.ok) continue;
+            MoveToEx(dc, (int)a.x, (int)a.y, nullptr);
+            LineTo(dc, (int)b.x, (int)b.y);
+        }
+
+        SelectObject(dc, limbPen);
+        for (const auto& s : kLimbSegs) {
+            const BoneScreen& a = p.bones[s.a];
+            const BoneScreen& b = p.bones[s.b];
             if (!a.ok || !b.ok) continue;
             MoveToEx(dc, (int)a.x, (int)a.y, nullptr);
             LineTo(dc, (int)b.x, (int)b.y);
         }
 
         SelectObject(dc, oldPen);
-        DeleteObject(pen);
+        DeleteObject(torsoPen);
+        DeleteObject(limbPen);
     }
 }
 
@@ -114,9 +175,7 @@ void ESPRenderer::DrawHealthBar(HDC dc, const PlayerESP& p) {
     char hpStr[8];
     snprintf(hpStr, sizeof(hpStr), "%d", p.health);
 
-    HFONT font = CreateFontA(12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-        DEFAULT_PITCH | FF_SWISS, "Consolas");
+    HFONT font = m_hpFont;
     HFONT oldFont = (HFONT)SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(255, 255, 255));
@@ -125,7 +184,6 @@ void ESPRenderer::DrawHealthBar(HDC dc, const PlayerESP& p) {
     DrawTextA(dc, hpStr, -1, &textRc, DT_RIGHT | DT_BOTTOM | DT_NOCLIP);
 
     SelectObject(dc, oldFont);
-    DeleteObject(font);
 }
 
 // ── Fallback: glowing box when bone read fails ────────
@@ -160,9 +218,20 @@ void ESPRenderer::Render(const std::vector<PlayerESP>& players) {
     int W = rc.right - rc.left;
     int H = rc.bottom - rc.top;
 
-    HDC  memDC   = CreateCompatibleDC(m_dc);
-    HBITMAP bmp  = CreateCompatibleBitmap(m_dc, W, H);
-    HBITMAP oldBmp = (HBITMAP)SelectObject(memDC, bmp);
+    if (W <= 0 || H <= 0) return;
+
+    // Cached back-buffer — recreated only when the window size changes
+    if (!m_memDC || m_bmpW != W || m_bmpH != H) {
+        if (m_memDC) { DeleteDC(m_memDC);     m_memDC = nullptr; }
+        if (m_bmp)   { DeleteObject(m_bmp);   m_bmp   = nullptr; }
+        m_memDC = CreateCompatibleDC(m_dc);
+        m_bmp   = CreateCompatibleBitmap(m_dc, W, H);
+        m_bmpW  = W;
+        m_bmpH  = H;
+    }
+
+    HDC     memDC  = m_memDC;
+    HBITMAP oldBmp = (HBITMAP)SelectObject(memDC, m_bmp);
 
     RECT fullRect = { 0, 0, W, H };
     FillRect(memDC, &fullRect, (HBRUSH)GetStockObject(BLACK_BRUSH));
@@ -197,6 +266,4 @@ void ESPRenderer::Render(const std::vector<PlayerESP>& players) {
     BitBlt(m_dc, 0, 0, W, H, memDC, 0, 0, SRCCOPY);
 
     SelectObject(memDC, oldBmp);
-    DeleteDC(memDC);
-    DeleteObject(bmp);
 }

@@ -104,7 +104,10 @@ HWND CreateOverlay(HINSTANCE hInst) {
     return hwnd;
 }
 
-// ── ESP update thread (fast path: ~2-3 ms per cycle) ──
+// ── ESP update thread (fast path: ~1-2 ms per cycle) ──
+// Paints directly from this thread (GetDC/BitBlt inside Render) instead of
+// InvalidateRect → WM_PAINT — one less message-queue hop between the memory
+// read and the pixels on screen. WM_PAINT stays only for the toggle repaint.
 DWORD WINAPI ESPThread(LPVOID lpParam) {
     HWND hwnd = static_cast<HWND>(lpParam);
 
@@ -117,9 +120,9 @@ DWORD WINAPI ESPThread(LPVOID lpParam) {
 
             EnterCriticalSection(&g_espCS);
             g_players.swap(fresh);
+            g_esp.Render(g_players);   // immediate paint, same lock
             LeaveCriticalSection(&g_espCS);
         }
-        InvalidateRect(hwnd, nullptr, FALSE);   // trigger WM_PAINT -> Render()
         Sleep(1);                                // fast path ~1-2 ms → data always fresh
     }
     return 0;

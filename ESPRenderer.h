@@ -29,6 +29,12 @@ private:
     HWND m_hwnd = nullptr;
     HDC  m_dc   = nullptr;
 
+    // Cached GDI objects — created once instead of every frame (less jitter)
+    HDC     m_memDC  = nullptr;
+    HBITMAP m_bmp    = nullptr;
+    int     m_bmpW   = 0, m_bmpH = 0;
+    HFONT   m_hpFont = nullptr;
+
     void DrawSkeleton(HDC dc, const PlayerESP& p);   // thin glowing bones
     void DrawChams(HDC dc, const PlayerESP& p);      // filled body (thick capsules)
     void DrawHealthBar(HDC dc, const PlayerESP& p);
