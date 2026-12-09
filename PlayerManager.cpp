@@ -323,9 +323,25 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
         float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
         int onScreen = 0;
         for (int b = 0; b < Offsets::BONE_READ_COUNT; ++b) {
+            // Sanity 1 — world distance: real bones sit within ~75u of the feet.
+            // Garbage entries (world origin, stale matrices) would otherwise
+            // draw a line across the whole map AND inflate the bbox (wobbly
+            // health bar) — both fixed by rejecting them here.
+            if (pp.bok[b]) {
+                float dx = pp.wb[b].x - ent.position.x;
+                float dy = pp.wb[b].y - ent.position.y;
+                float dz = pp.wb[b].z - ent.position.z;
+                if (dx * dx + dy * dy + dz * dz > 120.f * 120.f)
+                    pp.bok[b] = false;
+            }
             float sx, sy;
             bool ok = pp.bok[b] &&
                 vm.WorldToScreen(pp.wb[b], SCREEN_W, SCREEN_H, sx, sy, false);
+            // Sanity 2 — projection blowup for bones near the camera plane
+            // (view barely > 0.01 → coordinates fly to infinity).
+            if (ok && (sx < -2.f * SCREEN_W || sx > 3.f * SCREEN_W ||
+                       sy < -2.f * SCREEN_H || sy > 3.f * SCREEN_H))
+                ok = false;
             esp.bones[b].ok = ok;
             if (ok) {
                 esp.bones[b].x = sx;
