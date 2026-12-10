@@ -325,3 +325,25 @@ Brak jakichkolwiek `Chams:` → **(a)** stary build.
 ---
 
 **Uwaga:** kod na `C:\Users\michal\Desktop\cs2-esp`. Referencje xsip/PureLiquid w `C:/Users/michal/AppData/Local/Temp/xsip/`.
+---
+
+## 10. FIX: RenderObjects pattern (2026-12-10, commit `5b321a0`)
+
+**Objaw:** `Chams: RenderObjects pattern not found in scenesystem.dll` → `Install FAILED` → DELETE = "not hooked yet".
+
+**Diagnoza (offline, PowerShell na DLL z dysku):**
+- Stary wzorzec `48 8B C4 53 57 41 54 48 81 EC ?? ?? ?? ?? 49 63 F9 49` — prefiks `48 8B C4 53 57 41 54 48 81 EC` **nigdzie** w DLL (MSVC zmienił prolog). Skaner OK (`CREATE_MAT_PATTERN` zaskoczył).
+- `.pdata` = DataDirectory[**3**] (nie [6]!) → 20232 wpisów, rozmiary funkcji.
+- RTTI: string `.?AVCAnimatableSceneObjectDesc@@` @ rva `0x67C458`, TD @ rva `0x67C448`.
+- **COL layout:** `+0x00` qword vftable, `+0x08` dword signature(RVA), **`+0x0C` dword TypeDescriptor(RVA)**, `+0x10` self. Name = TD+0x14. (Wcześniejsza próba COL+8→qword TD+16 = garbage.)
+- 6 vftable w `.rdata`; RTTI resolve:
+  - `0x5E5BA8/E0/0x5E5C18` → lambdy `DrawPrimitive`/`DrawPrimitiveMeshlets`/`GpuCullPrimitivesInView`
+  - **`0x5E5C88` → COL `0x606DC0` → TD `0x67C448` → `CAnimatableSceneObjectDesc`** ✓
+  - `0x5E5D68` → `CBaseSceneObjectDesc`, `0x5E5E48` → `CSceneAnimatableObject`
+- **RenderObjects = slot 4** vftable `0x5E5C88` → **RVA `0x7D7C0`** (905 B, największa; ten sam slot 4 w bazie → dziedziczona).
+- Nowy wzorzec (prefiks 32 B, unikalny w całym DLL — zweryfikowane skanem):
+  `48 8B C4 48 89 58 20 4C 89 40 18 48 89 50 10 48 89 48 08 55 56 57 41 54 41 55 41 56 41 57`
+
+**Build:** run `48583109321`, success, exe 62464 B → skopiowany do `cs2_esp.exe`.
+
+**Do przetestowania:** DELETE → w logu oczekiwane `Chams: RenderObjects @ ...`, `VTable slot @ ... (index=4)`, `original RenderObjects @ ...`.
