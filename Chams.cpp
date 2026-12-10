@@ -516,7 +516,7 @@ bool Chams::Init()
         pe.dwSize = sizeof(pe);
         if (Process32First(snap, &pe)) {
             do {
-                if (_stricmp(pe.szExeFile, "cs2.exe") == 0) { pid = pe.th32ProcessID; break; }
+                if (_wcsicmp(pe.szExeFile, L"cs2.exe") == 0) { pid = pe.th32ProcessID; break; }
             } while (Process32Next(snap, &pe));
         }
         CloseHandle(snap);
