@@ -30,9 +30,8 @@ jobs:
         run: |
           cmake --build build --config Release --parallel 2>&1 | tee build_log.txt
           RC=${PIPESTATUS[0]}
-          if [ $RC -ne 0 ]; then
-            echo "::error title=Build failed rc=$RC::$(tail -c 5000 build_log.txt | tr '\n' '~' | tr '\r' ' ')"
-          fi
+          EXES=$(find build -name '*.exe' 2>/dev/null | tr '\n' ' ')
+          echo "::error title=Build rc=$RC exes=[$EXES]::$(tail -c 4000 build_log.txt | tr '\n' '~' | tr '\r' ' ')"
           exit $RC
         continue-on-error: true
 
