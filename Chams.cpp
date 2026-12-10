@@ -1,6 +1,7 @@
 #include "Chams.h"
 #include "DebugLog.h"
 #include <cstring>
+#include <string.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstddef>
