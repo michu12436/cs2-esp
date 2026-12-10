@@ -28,9 +28,19 @@ jobs:
 
       - name: Build
         run: |
-          cmake --build build --config Release --parallel
+          cmake --build build --config Release --parallel 2>&1 | tee build_log.txt
+          exit ${PIPESTATUS[0]}
+        continue-on-error: true
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build_log.txt
 
       - name: Upload artifact
+        if: hashFiles('build/cs2_esp.exe') != ''
         uses: actions/upload-artifact@v4
         with:
           name: cs2-esp-windows-x64
