@@ -29,7 +29,11 @@ jobs:
       - name: Build
         run: |
           cmake --build build --config Release --parallel 2>&1 | tee build_log.txt
-          exit ${PIPESTATUS[0]}
+          RC=${PIPESTATUS[0]}
+          if [ $RC -ne 0 ]; then
+            echo "::error title=Build failed rc=$RC::$(tail -c 5000 build_log.txt | tr '\n' '~' | tr '\r' ' ')"
+          fi
+          exit $RC
         continue-on-error: true
 
       - name: Upload build log
