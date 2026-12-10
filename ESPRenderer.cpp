@@ -148,16 +148,21 @@ void ESPRenderer::DrawChams(HDC dc, const PlayerESP& p) {
             DeleteObject(br);
         }
 
-        // Head: filled circle on the head bone
+        // Head: filled circle on the head bone. Plain Win32 GDI has NO
+        // FillEllipse (that's GDI+/MFC) — Ellipse() fills with the selected
+        // brush; PS_NULL pen → pure fill, no outline.
         if (p.bones[6].ok) {
             float r = w * 0.8f * passMul[pass];
-            RECT hr = { (int)(p.bones[6].x - r), (int)(p.bones[6].y - r),
-                        (int)(p.bones[6].x + r), (int)(p.bones[6].y + r) };
-            HBRUSH br    = CreateSolidBrush(c[pass]);
-            HBRUSH oldBr = (HBRUSH)SelectObject(dc, br);
-            FillEllipse(dc, &hr, br);
+            HPEN   pen    = CreatePen(PS_NULL, 0, 0);
+            HBRUSH br     = CreateSolidBrush(c[pass]);
+            HGDIOBJ oldP  = SelectObject(dc, pen);
+            HGDIOBJ oldBr = SelectObject(dc, br);
+            Ellipse(dc, (int)(p.bones[6].x - r), (int)(p.bones[6].y - r),
+                       (int)(p.bones[6].x + r), (int)(p.bones[6].y + r));
             SelectObject(dc, oldBr);
+            SelectObject(dc, oldP);
             DeleteObject(br);
+            DeleteObject(pen);
         }
 
         // Torso pen (thick) + limb pen (thin), round caps/joins
