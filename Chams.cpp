@@ -270,7 +270,7 @@ uint64_t Chams::ScanModule(const Mod& m, const char* sig)
     while (*p) {
         while (*p == ' ') ++p;
         if (!*p) break;
-        if (*p == '?') { tokens.push_back(-1); ++p; }
+        if (*p == '?') { while (*p == '?') ++p; tokens.push_back(-1); }
         else {
             int v = (int)strtol(p, (char**)&p, 16);
             tokens.push_back(v);

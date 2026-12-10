@@ -28,6 +28,7 @@ jobs:
 
       - name: Build
         run: |
+          set +e
           cmake --build build --config Release --parallel 2>&1 | tee build_log.txt
           RC=${PIPESTATUS[0]}
           EXES=$(find build -name '*.exe' 2>/dev/null | tr '\n' ' ')
@@ -39,6 +40,13 @@ jobs:
                   echo "::error title=build::$(printf '%s' "$ln" | tr -d '\r' | cut -c1-260)"
                 done
             echo "::error title=logtail::$(tail -c 1200 build_log.txt | tr '\n' '~' | tr '\r' ' ')"
+            total=$(wc -c < build_log.txt | tr -d ' ')
+            off=0
+            while [ "$off" -lt "$total" ]; do
+              chunk=$(dd if=build_log.txt bs=1 skip="$off" count=280 2>/dev/null | tr '\n' '~' | tr '\r' ' ')
+              echo "::error title=log@$off::${chunk}"
+              off=$((off + 280))
+            done
           fi
           exit $RC
         continue-on-error: true
