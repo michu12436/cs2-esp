@@ -17,8 +17,14 @@
 // ──────────────────────────────────────────────────────
 
 // scenesystem.dll → CAnimatableSceneObjectDesc::RenderObjects
+// 2026-06 rebuild: old pattern ("48 8B C4 53 57 41 54 48 81 EC ... 49 63 F9")
+// no longer present — MSVC changed the prologue. New signature verified
+// offline against scenesystem.dll via RTTI: vftable RVA 0x5E5C88
+// (COL 0x606DC0 → TD 0x67C448 → ".?AVCAnimatableSceneObjectDesc@@"),
+// slot 4 → RVA 0x7D7C0 (905 B, largest vfunc). The 16-byte prefix below
+// is unique in the whole DLL.
 #define RENDER_FN_PATTERN \
-    "48 8B C4 53 57 41 54 48 81 EC ?? ?? ?? ?? 49 63 F9 49"
+    "48 8B C4 48 89 58 20 4C 89 40 18 48 89 50 10 48 89 48 08 55 56 57 41 54 41 55 41 56 41 57"
 
 // materialsystem2.dll → CreateMaterial
 #define CREATE_MAT_PATTERN \
