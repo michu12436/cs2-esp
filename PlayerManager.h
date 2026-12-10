@@ -5,19 +5,7 @@
 #include <cstdint>
 #include <string>
 #include "Memory.h"
-#include "ESPRenderer.h"
-
-struct Vector3D { float x, y, z; };
-
-// 4x4 view matrix (row-major) read from client.dll + dwViewMatrix.
-// Row 3 = depth (w), rows 0/1 = projected x/y. WorldToScreen in PlayerManager.
-struct ViewMatrix {
-    float m[4][4];
-
-    // World → screen. Returns false if behind camera / off screen.
-    bool WorldToScreen(const Vector3D& pos, float screenW, float screenH,
-                       float& outX, float& outY, bool checkBounds = true) const;
-};
+#include "ESPRenderer.h"   // also provides Vector3D + ViewMatrix
 
 class PlayerManager {
 public:
@@ -57,6 +45,13 @@ private:
     bool ReadPlayerData(uint64_t entity, EntityInfo& info);
 
     std::vector<EntityInfo> m_entities;
+
+    // Freshest view matrix (set each UpdateESP) — the renderer re-projects
+    // chams with it at paint time (screen-locked, no DWM lag smear).
+    ViewMatrix m_lastVM = {};
+
+public:
+    const ViewMatrix& GetViewMatrix() const { return m_lastVM; }
 
     // --- scan cache ---
     // Full entity-list walk (class-name resolution for all 64 slots) costs ~450

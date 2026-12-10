@@ -325,6 +325,7 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
     //    vmA→vmB so each skeleton is projected with a matrix from the same
     //    moment its bones were read → rigid skeleton, no tearing / camera lag. ──
     const ViewMatrix vmB = readVM();
+    m_lastVM = vmB;   // freshest matrix for screen-locked chams
 
     if (doLogFast) {
         auto va = m_mem.ReadBytes(m_clientBase + Offsets::DW_VIEW_ANGLES, 12);
@@ -405,6 +406,13 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
                 if (sy > maxY) maxY = sy;
                 onScreen++;
             }
+        }
+
+        // World bones for the screen-locked chams (copy AFTER the distance
+        // filter so junk-flagged bones stay flagged).
+        for (int b = 0; b < Offsets::BONE_READ_COUNT; ++b) {
+            esp.wb[b]   = pp.wb[b];
+            esp.wbok[b] = pp.bok[b];
         }
 
         if (onScreen >= 2) {

@@ -33,7 +33,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             PAINTSTRUCT ps;
             BeginPaint(hwnd, &ps);
             EnterCriticalSection(&g_espCS);
-            g_esp.Render(g_players);
+            g_esp.Render(g_players, g_playerMgr.GetViewMatrix());
             LeaveCriticalSection(&g_espCS);
             EndPaint(hwnd, &ps);
             return 0;
@@ -120,7 +120,7 @@ DWORD WINAPI ESPThread(LPVOID lpParam) {
 
             EnterCriticalSection(&g_espCS);
             g_players.swap(fresh);
-            g_esp.Render(g_players);   // immediate paint, same lock
+            g_esp.Render(g_players, g_playerMgr.GetViewMatrix());   // immediate paint, same lock
             LeaveCriticalSection(&g_espCS);
         }
         Sleep(1);                                // fast path ~1-2 ms → data always fresh

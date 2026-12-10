@@ -66,6 +66,54 @@ static const ChamsSeg kLimbSegs[] = {           // arms + legs
     { 0, 25}, {25, 26}, {26, 27},               // right leg
 };
 
+// ── Screen-locked projection ─────────────────────────────────────────
+
+bool ESPRenderer::ProjectScreen(const ViewMatrix& vm, const Vector3D& world,
+                                float& outX, float& outY) const {
+    // view-space depth (w) — behind the camera when <= 0
+    float view = vm.m[3][0] * world.x + vm.m[3][1] * world.y +
+                 vm.m[3][2] * world.z + vm.m[3][3];
+    if (view <= 0.01f) return false;
+
+    const float SW = (float)GetSystemMetrics(SM_CXSCREEN);
+    const float SH = (float)GetSystemMetrics(SM_CYSCREEN);
+
+    outX = SW * 0.5f + (vm.m[0][0]*world.x + vm.m[0][1]*world.y + vm.m[0][2]*world.z + vm.m[0][3])
+         / view * SW * 0.5f;
+    outY = SH * 0.5f - (vm.m[1][0]*world.x + vm.m[1][1]*world.y + vm.m[1][2]*world.z + vm.m[1][3])
+         / view * SH * 0.5f;
+    return true;
+}
+
+void ESPRenderer::ProjectChams(PlayerESP& p, const ViewMatrix& vm) const {
+    static const float SW = (float)GetSystemMetrics(SM_CXSCREEN);
+    static const float SH = (float)GetSystemMetrics(SM_CYSCREEN);
+
+    BoneScreen sb[30];
+    float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
+    int ok = 0;
+
+    for (int b = 0; b < 30; ++b) {
+        sb[b] = { 0, 0, false };
+        if (!p.wbok[b]) continue;
+        float x, y;
+        if (!ProjectScreen(vm, p.wb[b], x, y)) continue;
+        // blow-up guard: near-camera divide can explode coordinates
+        if (x < -2*SW || x > 3*SW || y < -2*SH || y > 3*SH) continue;
+        sb[b] = { x, y, true };
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        ok++;
+    }
+    if (ok < 2) return;   // keep pre-projected bones/box
+
+    for (int b = 0; b < 30; ++b) p.bones[b] = sb[b];
+    p.boxX = minX; p.boxY = minY;
+    p.boxW = maxX - minX; p.boxH = maxY - minY;
+}
+
 void ESPRenderer::DrawChams(HDC dc, const PlayerESP& p) {
     static const COLORREF kVis[3]  = { RGB(20, 90, 40),   RGB(60, 210, 100),  RGB(195, 255, 215) };
     static const COLORREF kHid[3]  = { RGB(95, 20, 20),   RGB(215, 55, 55),   RGB(255, 165, 165) };
@@ -212,7 +260,7 @@ void ESPRenderer::DrawBox(HDC dc, const PlayerESP& p) {
 }
 
 // ── Main render function ────────────────────────────────
-void ESPRenderer::Render(const std::vector<PlayerESP>& players) {
+void ESPRenderer::Render(const std::vector<PlayerESP>& players, const ViewMatrix& vm) {
     RECT rc;
     GetClientRect(m_hwnd, &rc);
     int W = rc.right - rc.left;
@@ -255,8 +303,12 @@ void ESPRenderer::Render(const std::vector<PlayerESP>& players) {
 
     for (const auto& p : players) {
         if (p.hasBones) {
-            DrawChams(memDC, p);          // filled body through walls
-            DrawHealthBar(memDC, p);
+            // Screen-locked: re-project world bones with the freshest view
+            // matrix right before painting → chams track the camera 1:1.
+            PlayerESP q = p;
+            ProjectChams(q, vm);
+            DrawChams(memDC, q);
+            DrawHealthBar(memDC, q);
         } else {
             DrawBox(memDC, p);           // fallback
             DrawHealthBar(memDC, p);
