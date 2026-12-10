@@ -10,6 +10,7 @@
 #include "Memory.h"
 #include "PlayerManager.h"
 #include "ESPRenderer.h"
+#include "Chams.h"
 #include "DebugLog.h"
 
 #pragma comment(lib, "user32.lib")
@@ -19,12 +20,14 @@
 // Globals
 static PlayerManager          g_playerMgr;
 static ESPRenderer            g_esp;
+static Chams                  g_chams;
 static std::vector<PlayerESP> g_players;
 static std::atomic<bool>      g_espEnabled{ true };
 static CRITICAL_SECTION       g_espCS;
 static bool                   g_running = true;
 
 #define HOTKEY_TOGGLE_ID 1
+#define HOTKEY_CHAMS_ID  2
 
 // ── Window procedure (overlay) ────────────────────────
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -55,9 +58,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 DebugLog("Toggle ESP -> %s", nowEnabled ? "ON" : "OFF");
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
+            else if (wParam == HOTKEY_CHAMS_ID) {
+                if (!g_chams.IsHooked()) {
+                    DebugLog("Chams toggle: not hooked yet");
+                } else {
+                    bool on = !g_chams.IsEnabled();
+                    g_chams.SetEnabled(on);
+                    DebugLog("Toggle CHAMS -> %s", on ? "ON" : "OFF");
+                }
+            }
             break;
 
         case WM_DESTROY:
+            g_chams.Uninstall();
             PostQuitMessage(0);
             return 0;
     }
@@ -99,6 +112,11 @@ HWND CreateOverlay(HINSTANCE hInst) {
     } else {
         DebugLog("RegisterHotKey(INSERT) OK");
     }
+    if (!RegisterHotKey(hwnd, HOTKEY_CHAMS_ID, 0, VK_DELETE)) {
+        DebugLog("RegisterHotKey(DELETE) FAILED (err=%lu)", GetLastError());
+    } else {
+        DebugLog("RegisterHotKey(DELETE) OK");
+    }
 
     ShowWindow(hwnd, SW_SHOW);
     return hwnd;
@@ -128,6 +146,15 @@ DWORD WINAPI ESPThread(LPVOID lpParam) {
     return 0;
 }
 
+// ── Chams init thread (module mapping + material creation can take a second) ──
+DWORD WINAPI ChamsInitThread(LPVOID) {
+    DebugLog("Chams: initializing...");
+    if (!g_chams.Init())    { DebugLog("Chams: Init FAILED");    return 0; }
+    if (!g_chams.Install()) { DebugLog("Chams: Install FAILED"); return 0; }
+    DebugLog("Chams: ready — DELETE toggles");
+    return 0;
+}
+
 // ── WinMain ───────────────────────────────────────────
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInst, LPSTR lpCmdLine, int nCmdShow) {
     timeBeginPeriod(1);   // 1 ms timer resolution so Sleep(1) is reliable
@@ -150,6 +177,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInst, LPSTR lpCmdLine, in
 
     g_esp.Init(hwnd);
     CreateThread(nullptr, 0, ESPThread, hwnd, 0, nullptr);
+
+    // Chams init on a background thread (module mapping + material creation
+    // can take a second; don't block the message loop / first paint)
+    CreateThread(nullptr, 0, ChamsInitThread, nullptr, 0, nullptr);
 
     MSG msg;
     while (GetMessage(&msg, nullptr, 0, 0)) {

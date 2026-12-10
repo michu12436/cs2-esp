@@ -10,6 +10,7 @@ set(SOURCES
     Memory.cpp
     PlayerManager.cpp
     ESPRenderer.cpp
+    Chams.cpp
 )
 
 set(HEADERS
@@ -18,6 +19,7 @@ set(HEADERS
     Memory.h
     PlayerManager.h
     ESPRenderer.h
+    Chams.h
 )
 
 # Win32 executable (no console — use subsystem WINDOWS)
