@@ -131,6 +131,30 @@ void ESPRenderer::DrawChams(HDC dc, const PlayerESP& p) {
 
     const float passMul[3] = { 1.6f, 1.0f, 0.35f };   // halo / body / core
 
+    // Filled capsule between two screen-space points: a quad stretched along
+    // the segment, filled with a solid brush.  No pen semantics to fight.
+    auto capsule = [&](float x1, float y1, float x2, float y2,
+                       float width, COLORREF col) {
+        float dx = x2 - x1, dy = y2 - y1;
+        float len = sqrtf(dx * dx + dy * dy);
+        if (len < 0.001f) return;
+        float hw = width * 0.5f;
+        float nx = -dy / len * hw, ny = dx / len * hw;
+        POINT q[4] = {
+            { (int)(x1 + nx), (int)(y1 + ny) },
+            { (int)(x2 + nx), (int)(y2 + ny) },
+            { (int)(x2 - nx), (int)(y2 - ny) },
+            { (int)(x1 - nx), (int)(y1 - ny) },
+        };
+        HBRUSH br    = CreateSolidBrush(col);
+        HGDIOBJ oldB = SelectObject(dc, br);
+        HGDIOBJ oldP = SelectObject(dc, GetStockObject(NULL_PEN));
+        Polygon(dc, q, 4);
+        SelectObject(dc, oldP);
+        SelectObject(dc, oldB);
+        DeleteObject(br);
+    };
+
     for (int pass = 0; pass < 3; ++pass) {
         // Solid torso: shoulder → hip quad (body pass only)
         if (pass == 1 && p.bones[8].ok && p.bones[13].ok &&
@@ -165,38 +189,24 @@ void ESPRenderer::DrawChams(HDC dc, const PlayerESP& p) {
             DeleteObject(pen);
         }
 
-        // Torso pen (thick) + limb pen (thin), round caps/joins
-        auto makePen = [&](float widthPx) -> HPEN {
-            int pw = (int)(widthPx * 65536.f);
-            if (pw < 65536) pw = 65536;                    // ≥ 1 px
-            int style = PS_GEOMETRIC | PS_ENDCAP_ROUND | PS_JOIN_ROUND | pw;
-            return CreatePen(style, 0, c[pass]);
-        };
-
-        HPEN torsoPen = makePen(w * 1.15f * passMul[pass]);
-        HPEN limbPen  = makePen(w * 0.55f * passMul[pass]);
-        HPEN oldPen   = (HPEN)SelectObject(dc, torsoPen);
-
+        // Filled capsules — torso segments thick, limbs thin.  Why not pens?
+        // CreatePen's geometric width lives in the cWidth parameter (logical
+        // units); the "OR fixed-point width into the style" hack yields a
+        // garbage pen-type nibble, so capsules rendered as 1-px black lines —
+        // invisible on the black clear (only the brush-filled head circle
+        // showed).  Polygon + solid brush is deterministic.
         for (const auto& s : kTorsoSegs) {
             const BoneScreen& a = p.bones[s.a];
             const BoneScreen& b = p.bones[s.b];
             if (!a.ok || !b.ok) continue;
-            MoveToEx(dc, (int)a.x, (int)a.y, nullptr);
-            LineTo(dc, (int)b.x, (int)b.y);
+            capsule(a.x, a.y, b.x, b.y, w * 1.15f * passMul[pass], c[pass]);
         }
-
-        SelectObject(dc, limbPen);
         for (const auto& s : kLimbSegs) {
             const BoneScreen& a = p.bones[s.a];
             const BoneScreen& b = p.bones[s.b];
             if (!a.ok || !b.ok) continue;
-            MoveToEx(dc, (int)a.x, (int)a.y, nullptr);
-            LineTo(dc, (int)b.x, (int)b.y);
+            capsule(a.x, a.y, b.x, b.y, w * 0.55f * passMul[pass], c[pass]);
         }
-
-        SelectObject(dc, oldPen);
-        DeleteObject(torsoPen);
-        DeleteObject(limbPen);
     }
 }
 

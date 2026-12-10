@@ -370,8 +370,13 @@ void PlayerManager::UpdateESP(std::vector<PlayerESP>& out) {
         int bitC  = localCtrlIdx;
         bool visM1 = (bitM1 >= 0) && (bitM1 < 32 ? ((ent.spotMask0 >> bitM1) & 1) != 0
                                                   : ((ent.spotMask1 >> (bitM1 - 32)) & 1) != 0);
-        bool visC  = (bitC >= 0 && bitC < 32) && ((ent.spotMask0 >> bitC) & 1) != 0;
-        esp.visible = visM1;
+        bool visC  = (bitC >= 0) && (bitC < 32 ? ((ent.spotMask0 >> bitC) & 1) != 0
+                                                : ((ent.spotMask1 >> (bitC - 32)) & 1) != 0);
+        // The two conventions (mask 0-based per player slot → bit = ctrl-1,
+        // vs. plain controller entity index → bit = ctrl) disagree; OR them so
+        // at least one is right.  The fast log prints both bits — if detection
+        // still looks wrong, the log tells us which one to keep.
+        esp.visible = visM1 || visC;
 
         // Project every bone; bbox = min/max of projected bones
         float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
