@@ -31,15 +31,13 @@ jobs:
           set +e
           cmake --build build --config Release --parallel 2>&1 | tee build_log.txt
           RC=${PIPESTATUS[0]}
-          EXES=$(find build -name '*.exe' 2>/dev/null | tr '\n' ' ')
-          echo "::error title=Build rc=$RC exes=[$EXES]::$( [ "$RC" = 0 ] && echo BUILD_OK || echo BUILD_FAILED )"
           if [ "$RC" != "0" ]; then
-            grep -nE "error C[0-9]|error LNK|fatal error|FAILED:|error MSB|unresolved|undefined reference|error U[0-9]|error A[0-9]|error C[0-9][0-9][0-9][0-9]" build_log.txt \
-              | head -60 \
+            echo "Build failed (rc=$RC) - emitting diagnostics as annotations"
+            grep -nE "error|fatal|FAILED|undefined|unresolved|LNK" build_log.txt \
+              | head -40 \
               | while IFS= read -r ln; do
-                  echo "::error title=build::$(printf '%s' "$ln" | tr -d '\r' | cut -c1-260)"
+                  echo "::error title=err::$(printf '%s' "$ln" | tr -d '\r' | cut -c1-250)"
                 done
-            echo "::error title=logtail::$(tail -c 1200 build_log.txt | tr '\n' '~' | tr '\r' ' ')"
             total=$(wc -c < build_log.txt | tr -d ' ')
             off=0
             while [ "$off" -lt "$total" ]; do
@@ -49,7 +47,6 @@ jobs:
             done
           fi
           exit $RC
-        continue-on-error: true
 
       - name: Upload build log
         if: always()

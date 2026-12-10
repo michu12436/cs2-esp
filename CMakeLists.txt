@@ -36,6 +36,7 @@ target_compile_definitions(cs2_esp PRIVATE
     $<$<CONFIG:RELEASE>:NDEBUG>
     UNICODE
     _UNICODE
+    _CRT_SECURE_NO_WARNINGS
 )
 
 if(MSVC)
